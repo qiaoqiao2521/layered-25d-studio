@@ -1,0 +1,50 @@
+{
+  "slug": "example_puppet",
+  "title": "Example 2.5D Puppet",
+  "manifest_path": "path/to/art/manifest.json",
+  "camera_dist": 4.0,
+  "frame_height": 2.4,
+  "fps": 30,
+  "sim_hz": 120,
+  "idle_frames": 180,
+  "render_resolution": [1080, 1920],
+  "neck_px": [836, 676],
+  "head_px": [834, 624],
+  "chest_px": [824, 856],
+  "shoulders_px": [823, 709],
+  "body_cutoff_y": 1370,
+  "hair_strands": [
+    {
+      "layer_id": "back_hair",
+      "anchors_px": [[510, 530], [380, 670], [209, 776]],
+      "frequency_hz": 1.28,
+      "damping_ratio": 0.69,
+      "inertia_coupling": 0.80,
+      "gust_deg": 0.66,
+      "phase": 0.25
+    },
+    {
+      "layer_id": "bangs_center",
+      "anchors_px": [[795, 70], [783, 200], [800, 346]],
+      "frequency_hz": 2.46,
+      "damping_ratio": 0.73,
+      "inertia_coupling": 0.56,
+      "gust_deg": 0.35,
+      "phase": -0.18
+    }
+  ],
+  "psd_groups": {
+    "01_Back_Hair": ["back_hair"],
+    "02_Body": ["body"],
+    "03_Face_Skin": ["face_base", "nose"],
+    "04_Left_Eye": ["sclera_L", "iris_L", "lid_L_open", "lid_L_half", "lid_L_closed"],
+    "05_Right_Eye": ["sclera_R", "iris_R", "lid_R_open", "lid_R_half", "lid_R_closed"],
+    "06_Brows": ["brow_L_neutral", "brow_L_serious", "brow_L_raised", "brow_R_neutral", "brow_R_serious", "brow_R_raised"],
+    "07_Mouth": ["mouth_closed", "mouth_a", "mouth_e", "mouth_i", "mouth_o", "mouth_u", "mouth_smirk"],
+    "08_Hair_Front": ["bangs_center"]
+  },
+  "audio_timing_path": null,
+  "audio_mix_path": null,
+  "voice_wav_path": null,
+  "dialogue_text": null
+}

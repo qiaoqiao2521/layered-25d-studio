@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>@@PAGE_TITLE@@</title>
+<style>
+:root{
+  --bg:#0d0e13;--panel:#151720;--panel-2:#1c1f2b;--line:#ffffff18;--text:#ece8df;
+  --muted:#9aa0b2;--accent:#d9a679;--accent-soft:#d9a67928;--ok:#59c99b;--warn:#f0a85b;
+  --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+  --sans:"Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;min-height:100svh;background:radial-gradient(circle at 35% 20%,#1b1f2e 0,#10121a 48%,#090a0f 100%);color:var(--text);font:13px/1.5 var(--sans);display:grid;grid-template-rows:auto 1fr auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 22px;border-bottom:1px solid var(--line);background:#10121acc}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:.04em}
+.badge{font:10px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--accent-soft);color:var(--accent);border:1px solid #d9a67944;text-transform:uppercase;letter-spacing:.12em}
+.status-bar{display:flex;align-items:center;gap:14px;font:11px var(--mono);color:var(--muted)}
+.status-bar b{color:var(--text);font-weight:500}
+main{display:grid;grid-template-columns:minmax(0,1fr) 330px;min-height:0}
+.stage-wrap{position:relative;display:grid;place-items:center;padding:12px 18px;overflow:hidden;min-height:0}
+.stage-frame{position:relative;max-width:100%;max-height:calc(100svh - 126px);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 24px 60px #00000088;background:#08090d;cursor:crosshair;touch-action:none}
+canvas#gl{display:block;max-width:100%;max-height:calc(100svh - 130px);width:auto;height:auto}
+.hud-pill{position:absolute;left:12px;bottom:12px;display:flex;gap:8px;align-items:center;padding:6px 10px;border-radius:999px;background:#0b0d14cc;border:1px solid var(--line);font:11px var(--mono);color:var(--muted);pointer-events:none}
+.hud-pill b{color:var(--accent)}
+.drop-hint{position:absolute;inset:0;display:none;place-items:center;background:#0b0d14dd;border:2px dashed var(--accent);font-size:15px;color:var(--accent);z-index:5}
+.stage-wrap.dragging .drop-hint{display:grid}
+aside{border-left:1px solid var(--line);background:var(--panel);padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:14px}
+section.card{background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px}
+section.card h2{margin:0;font:11px/1.2 var(--mono);color:var(--accent);text-transform:uppercase;letter-spacing:.14em;display:flex;justify-content:space-between;align-items:center}
+.modes{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.modes button,.btn{background:#12141c;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:12px var(--sans);cursor:pointer;transition:border-color .15s,background .15s,color .15s}
+.modes button:hover,.btn:hover{border-color:var(--accent)}
+.modes button.active,.btn.primary{background:#34261e;border-color:var(--accent);color:#ffe7cf}
+.modes button.span2{grid-column:1/-1}
+.ctrl{display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-items:center}
+.ctrl label{font-size:12px;color:#cfd4e0}
+.ctrl output{font:11px var(--mono);color:var(--accent)}
+.ctrl input[type="range"]{grid-column:1/-1;width:100%;accent-color:var(--accent)}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.row .btn{flex:1}
+.slot-grid{display:grid;gap:7px}
+.slot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:6px;background:#10121a;border:1px solid var(--line)}
+.slot span{font-size:12px;color:#d6dae4}
+.slot small{display:block;font:10px var(--mono);color:var(--muted)}
+.slot input{display:none}
+.slot label{padding:4px 9px;border-radius:5px;border:1px solid var(--line);background:#1b1f2c;font-size:11px;cursor:pointer;white-space:nowrap}
+.slot label:hover{border-color:var(--accent);color:#ffe7cf}
+.preset-colors{display:flex;gap:6px}
+.swatch{width:24px;height:24px;border-radius:50%;border:2px solid transparent;cursor:pointer}
+.swatch.active{border-color:#fff;transform:scale(1.08)}
+footer{display:flex;justify-content:space-between;align-items:center;padding:8px 22px;border-top:1px solid var(--line);font:11px var(--mono);color:var(--muted);background:#0d0f15}
+@media (max-width:920px){
+  main{grid-template-columns:1fr}
+  aside{border-left:none;border-top:1px solid var(--line)}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>@@HEADER_TITLE@@</span>
+    <span class="badge">Offline 2.5D Depth &amp; Normal Inspector</span>
+  </div>
+  <div class="status-bar">
+    <span>后端 <b id="backend-label">INIT</b></span>
+    <span>画幅 <b id="dim-label">--</b></span>
+    <span>快捷键 <b>1-5 切通道 · F 手电筒 · R 复位</b></span>
+  </div>
+</header>
+<main>
+  <div id="stage-wrap" class="stage-wrap">
+    <div id="stage-frame" class="stage-frame" tabindex="0" aria-label="2.5D 深度与法线交互视口">
+      <canvas id="gl" width="960" height="1280"></canvas>
+      <div class="hud-pill">
+        <span>视角 <b id="angle-readout">0.0°, 0.0°</b></span>
+        <span>·</span>
+        <span>手电筒 <b id="light-readout">ON</b></span>
+        <span>·</span>
+        <span>通道 <b id="mode-readout">FINAL</b></span>
+      </div>
+    </div>
+    <div class="drop-hint">松开鼠标载入原图 / 深度图 / 法线图（按文件名含 depth/normal 自动归位）</div>
+  </div>
+  <aside>
+    <section class="card">
+      <h2>检查视图 <span>Keys 1-5</span></h2>
+      <div class="modes" id="mode-buttons">
+        <button data-mode="0" class="active">1 合成视差 + 光照</button>
+        <button data-mode="1">2 仅原图 Albedo</button>
+        <button data-mode="2">3 深度图 Depth</button>
+        <button data-mode="3">4 法线图 Normal</button>
+        <button data-mode="4" class="span2">5 左右分屏（左原图 / 右视差光照）</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>2.5D 视差参数 <span>Safe ≤ 6°</span></h2>
+      <div class="ctrl"><label for="depth-amt">视差强度</label><output id="depth-amt-v">0.032</output><input id="depth-amt" type="range" min="0" max="0.09" step="0.002" value="0.032"></div>
+      <div class="ctrl"><label for="max-angle">最大倾角 (°)</label><output id="max-angle-v">6.0°</output><input id="max-angle" type="range" min="1" max="15" step="0.5" value="6"></div>
+      <div class="ctrl"><label for="focus-plane">焦平面深度</label><output id="focus-plane-v">0.55</output><input id="focus-plane" type="range" min="0" max="1" step="0.02" value="0.55"></div>
+      <div class="row">
+        <button class="btn" id="btn-invert-depth" type="button">反转远近</button>
+        <button class="btn" id="btn-auto-sway" type="button">自动摇镜</button>
+        <button class="btn" id="btn-reset" type="button">复位 (R)</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>法线手电筒光照 <span>Key F</span></h2>
+      <div class="row">
+        <button class="btn primary" id="btn-flashlight" type="button" aria-pressed="true">手电筒：开启 (F)</button>
+      </div>
+      <div class="ctrl"><label for="light-int">主光强度</label><output id="light-int-v">1.15</output><input id="light-int" type="range" min="0" max="2.5" step="0.05" value="1.15"></div>
+      <div class="ctrl"><label for="light-z">光源高度 Z</label><output id="light-z-v">0.48</output><input id="light-z" type="range" min="0.12" max="1.2" step="0.02" value="0.48"></div>
+      <div class="ctrl"><label for="spec-amt">高光光泽</label><output id="spec-amt-v">0.38</output><input id="spec-amt" type="range" min="0" max="1.2" step="0.02" value="0.38"></div>
+      <div class="ctrl"><label for="ambient-amt">环境底光</label><output id="ambient-amt-v">0.55</output><input id="ambient-amt" type="range" min="0.1" max="1.0" step="0.02" value="0.55"></div>
+      <div class="ctrl">
+        <label>光色预设</label>
+        <div class="preset-colors" id="light-swatches">
+          <button class="swatch active" data-rgb="1.0,0.96,0.92" style="background:#fff5ea" title="影棚暖白"></button>
+          <button class="swatch" data-rgb="1.0,0.82,0.58" style="background:#ffd194" title="鎏金侧光"></button>
+          <button class="swatch" data-rgb="0.70,0.90,1.0" style="background:#b3e6ff" title="冷青轮廓"></button>
+          <button class="swatch" data-rgb="1.0,0.62,0.74" style="background:#ff9ebd" title="绯红氛围"></button>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <h2>本地图层槽位 <span>纯本地不上传</span></h2>
+      <div class="slot-grid">
+        <div class="slot"><div><span>原图 Albedo</span><small id="slot-albedo-info">内置示例 / 待载入</small></div><label>选择<input id="file-albedo" type="file" accept="image/*"></label></div>
+        <div class="slot"><div><span>深度图 Depth</span><small id="slot-depth-info">自动识别灰度/彩虹</small></div><label>选择<input id="file-depth" type="file" accept="image/*"></label></div>
+        <div class="slot"><div><span>法线图 Normal</span><small id="slot-normal-info">留空则由深度推导</small></div><label>选择<input id="file-normal" type="file" accept="image/*"></label></div>
+      </div>
+    </section>
+  </aside>
+</main>
+<footer>
+  <span>layered-25d-studio · 离线 2.5D 深度/法线验货台（严格零外网请求）</span>
+  <span id="meta-footer">@@FOOTER_NOTE@@</span>
+</footer>
+<script>
+"use strict";
+(() => {
+const INITIAL = @@INITIAL_PAYLOAD_JSON@@;
+const canvas = document.getElementById("gl");
+const frameEl = document.getElementById("stage-frame");
+const wrapEl = document.getElementById("stage-wrap");
+const backendLabel = document.getElementById("backend-label");
+const dimLabel = document.getElementById("dim-label");
+const angleReadout = document.getElementById("angle-readout");
+const lightReadout = document.getElementById("light-readout");
+const modeReadout = document.getElementById("mode-readout");
+const MODE_NAMES = ["FINAL", "ALBEDO", "DEPTH", "NORMAL", "SPLIT"];
+
+const state = {
+  mode: 0,
+  depthAmt: 0.032,
+  maxAngle: 6.0,
+  focusPlane: 0.55,
+  invertDepth: false,
+  autoSway: false,
+  flashlight: true,
+  lightInt: 1.15,
+  lightZ: 0.48,
+  specAmt: 0.38,
+  ambientAmt: 0.55,
+  lightColor: [1.0, 0.96, 0.92],
+  yaw: 0, pitch: 0, targetYaw: 0, targetPitch: 0,
+  lightX: 0.56, lightY: 0.38,
+  width: 960, height: 1280,
+  ready: false,
+  backend: "init",
+  hasCustomNormal: false,
+  clock: 0, lastTs: 0, frames: 0,
+};
+
+const srcCanvases = {
+  albedo: document.createElement("canvas"),
+  depth: document.createElement("canvas"),
+  normal: document.createElement("canvas"),
+};
+
+function makeFallbackArt() {
+  const w = 720, h = 960;
+  for (const k of ["albedo", "depth", "normal"]) { srcCanvases[k].width = w; srcCanvases[k].height = h; }
+  const ca = srcCanvases.albedo.getContext("2d");
+  const grad = ca.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, "#1d2236"); grad.addColorStop(0.55, "#2b1c2d"); grad.addColorStop(1, "#12131c");
+  ca.fillStyle = grad; ca.fillRect(0, 0, w, h);
+  // Layered geometric test medallion
+  ca.strokeStyle = "#d9a67955"; ca.lineWidth = 3;
+  for (let r = 120; r <= 310; r += 45) { ca.beginPath(); ca.arc(w/2, h*0.46, r, 0, Math.PI*2); ca.stroke(); }
+  const orb = ca.createRadialGradient(w*0.44, h*0.38, 25, w*0.5, h*0.46, 210);
+  orb.addColorStop(0, "#fff2df"); orb.addColorStop(0.45, "#c98f79"); orb.addColorStop(1, "#3d2235");
+  ca.fillStyle = orb; ca.beginPath(); ca.arc(w/2, h*0.46, 195, 0, Math.PI*2); ca.fill();
+  ca.fillStyle = "#efe5d8"; ca.font = "600 28px sans-serif"; ca.textAlign = "center";
+  ca.fillText("拖入原图 + 深度图 / 法线图开始验货", w/2, h*0.84);
+
+  const cd = srcCanvases.depth.getContext("2d");
+  const dg = cd.createRadialGradient(w/2, h*0.46, 20, w/2, h*0.46, 360);
+  dg.addColorStop(0, "#ffffff"); dg.addColorStop(0.54, "#c8c8c8"); dg.addColorStop(0.56, "#444444"); dg.addColorStop(1, "#101010");
+  cd.fillStyle = dg; cd.fillRect(0, 0, w, h);
+  synthesizeNormalFromDepthCanvas();
+}
+
+function rgbToHsv(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  const s = max > 1e-6 ? d / max : 0;
+  let h = 0;
+  if (d > 1e-6) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h = (h / 6 + 1) % 1;
+  }
+  return [h, s, max];
+}
+
+function normalizeDepthCanvas(img) {
+  const w = srcCanvases.albedo.width || img.naturalWidth;
+  const h = srcCanvases.albedo.height || img.naturalHeight;
+  srcCanvases.depth.width = w; srcCanvases.depth.height = h;
+  const ctx = srcCanvases.depth.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const id = ctx.getImageData(0, 0, w, h);
+  const d = id.data;
+  let vivid = 0, total = w * h;
+  const step = Math.max(1, Math.floor(total / 25000));
+  let hMin = 1, hMax = 0;
+  for (let i = 0; i < total; i += step) {
+    const p = i * 4;
+    const [hu, s, v] = rgbToHsv(d[p], d[p+1], d[p+2]);
+    if (s > 0.35 && v > 0.18) { vivid++; if (hu < hMin) hMin = hu; if (hu > hMax) hMax = hu; }
+  }
+  const rainbow = (vivid / (total / step)) > 0.25 && (hMax - hMin) > 0.28;
+  for (let i = 0; i < d.length; i += 4) {
+    let val;
+    if (rainbow) {
+      const [hu, s, v] = rgbToHsv(d[i], d[i+1], d[i+2]);
+      const u = Math.max(-0.05, Math.min(0.76, hu > 0.86 ? hu - 1 : hu));
+      val = s < 0.12 ? v : 1.0 - (u + 0.05) / 0.81;
+    } else {
+      val = (0.2126 * d[i] + 0.7152 * d[i+1] + 0.0722 * d[i+2]) / 255;
+    }
+    const g = Math.max(0, Math.min(255, Math.round(val * 255)));
+    d[i] = d[i+1] = d[i+2] = g; d[i+3] = 255;
+  }
+  ctx.putImageData(id, 0, 0);
+  return rainbow;
+}
+
+function synthesizeNormalFromDepthCanvas(strength = 3.2) {
+  const w = srcCanvases.depth.width, h = srcCanvases.depth.height;
+  srcCanvases.normal.width = w; srcCanvases.normal.height = h;
+  const dctx = srcCanvases.depth.getContext("2d", { willReadFrequently: true });
+  const nctx = srcCanvases.normal.getContext("2d");
+  const dd = dctx.getImageData(0, 0, w, h).data;
+  const out = nctx.createImageData(w, h);
+  const od = out.data;
+  const at = (x, y) => dd[(Math.max(0, Math.min(h-1, y)) * w + Math.max(0, Math.min(w-1, x))) * 4] / 255;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = (at(x+1, y) - at(x-1, y)) * 0.5;
+      const dy = (at(x, y+1) - at(x, y-1)) * 0.5;
+      let nx = -dx * strength, ny = dy * strength, nz = 1.0;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      const p = (y * w + x) * 4;
+      od[p] = Math.round((nx * 0.5 + 0.5) * 255);
+      od[p+1] = Math.round((ny * 0.5 + 0.5) * 255);
+      od[p+2] = Math.round((nz * 0.5 + 0.5) * 255);
+      od[p+3] = 255;
+    }
+  }
+  nctx.putImageData(out, 0, 0);
+}
+
+// --- WebGL2 renderer with clean Canvas2D fallback ---
+let gl = null, prog = null, textures = {}, uniforms = {};
+const VS = `#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main(){
+  vUv = aPos * 0.5 + 0.5;
+  vUv.y = 1.0 - vUv.y;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+const FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uAlbedo;
+uniform sampler2D uDepth;
+uniform sampler2D uNormal;
+uniform int uMode;
+uniform vec2 uTilt;
+uniform float uDepthAmt;
+uniform float uFocus;
+uniform float uInvert;
+uniform int uFlash;
+uniform vec3 uLightPos;
+uniform vec3 uLightCol;
+uniform float uLightInt;
+uniform float uSpec;
+uniform float uAmbient;
+
+float sampleDepth(vec2 uv){
+  float d = texture(uDepth, clamp(uv, 0.001, 0.999)).r;
+  return uInvert > 0.5 ? (1.0 - d) : d;
+}
+
+vec2 parallaxUv(vec2 uv){
+  // Multi-step relief parallax centered around uFocus plane
+  vec2 delta = uTilt * uDepthAmt;
+  vec2 cur = uv;
+  for(int i = 0; i < 6; i++){
+    float d = sampleDepth(cur) - uFocus;
+    cur = uv - delta * d;
+  }
+  return clamp(cur, 0.001, 0.999);
+}
+
+void main(){
+  if(uMode == 1){
+    fragColor = texture(uAlbedo, vUv);
+    return;
+  }
+  if(uMode == 2){
+    float d = sampleDepth(vUv);
+    fragColor = vec4(vec3(d), 1.0);
+    return;
+  }
+  if(uMode == 3){
+    fragColor = vec4(texture(uNormal, vUv).rgb, 1.0);
+    return;
+  }
+  bool rightSide = (uMode != 4) || (vUv.x >= 0.5);
+  if(uMode == 4 && abs(vUv.x - 0.5) < 0.0022){
+    fragColor = vec4(0.85, 0.65, 0.47, 1.0);
+    return;
+  }
+  if(!rightSide){
+    fragColor = texture(uAlbedo, vUv);
+    return;
+  }
+  vec2 pUv = parallaxUv(vUv);
+  vec4 base = texture(uAlbedo, pUv);
+  if(uFlash == 0){
+    fragColor = base;
+    return;
+  }
+  vec3 N = normalize(texture(uNormal, pUv).rgb * 2.0 - 1.0);
+  float h = sampleDepth(pUv) * 0.25;
+  vec3 P = vec3(pUv.x, 1.0 - pUv.y, h);
+  vec3 Lvec = vec3(uLightPos.x, 1.0 - uLightPos.y, uLightPos.z) - P;
+  float dist = length(Lvec);
+  vec3 L = Lvec / max(dist, 1e-4);
+  vec3 V = normalize(vec3(uTilt * 0.5, 1.0));
+  vec3 H = normalize(L + V);
+  float atten = 1.0 / (1.0 + 1.35 * dist * dist);
+  float ndl = max(dot(N, L), 0.0);
+  float spec = pow(max(dot(N, H), 0.0), 34.0) * uSpec;
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.14;
+  vec3 lit = base.rgb * (uAmbient + uLightCol * uLightInt * atten * ndl)
+           + uLightCol * (spec * uLightInt * atten + rim * atten);
+  fragColor = vec4(lit, base.a);
+}`;
+
+function initWebGL() {
+  gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true, premultipliedAlpha: false });
+  if (!gl) { state.backend = "canvas2d"; backendLabel.textContent = "CANVAS2D"; return; }
+  const compile = (type, src) => {
+    const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  };
+  prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, "aPos");
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  for (const name of ["uAlbedo","uDepth","uNormal","uMode","uTilt","uDepthAmt","uFocus","uInvert","uFlash","uLightPos","uLightCol","uLightInt","uSpec","uAmbient"]) {
+    uniforms[name] = gl.getUniformLocation(prog, name);
+  }
+  for (const key of ["albedo", "depth", "normal"]) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    textures[key] = t;
+  }
+  state.backend = "webgl2";
+  backendLabel.textContent = "WEBGL2";
+}
+
+function uploadTextures() {
+  const w = srcCanvases.albedo.width, h = srcCanvases.albedo.height;
+  state.width = w; state.height = h;
+  canvas.width = w; canvas.height = h;
+  dimLabel.textContent = `${w}×${h}`;
+  if (!gl) return;
+  gl.viewport(0, 0, w, h);
+  for (const [idx, key] of ["albedo", "depth", "normal"].entries()) {
+    gl.activeTexture(gl.TEXTURE0 + idx);
+    gl.bindTexture(gl.TEXTURE_2D, textures[key]);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvases[key]);
+  }
+}
+
+function renderFrame() {
+  if (gl) {
+    gl.useProgram(prog);
+    gl.uniform1i(uniforms.uAlbedo, 0);
+    gl.uniform1i(uniforms.uDepth, 1);
+    gl.uniform1i(uniforms.uNormal, 2);
+    gl.uniform1i(uniforms.uMode, state.mode);
+    gl.uniform2f(uniforms.uTilt, state.yaw / 6.0, state.pitch / 6.0);
+    gl.uniform1f(uniforms.uDepthAmt, state.depthAmt);
+    gl.uniform1f(uniforms.uFocus, state.focusPlane);
+    gl.uniform1f(uniforms.uInvert, state.invertDepth ? 1.0 : 0.0);
+    gl.uniform1i(uniforms.uFlash, state.flashlight ? 1 : 0);
+    gl.uniform3f(uniforms.uLightPos, state.lightX, state.lightY, state.lightZ);
+    gl.uniform3fv(uniforms.uLightCol, state.lightColor);
+    gl.uniform1f(uniforms.uLightInt, state.lightInt);
+    gl.uniform1f(uniforms.uSpec, state.specAmt);
+    gl.uniform1f(uniforms.uAmbient, state.ambientAmt);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  } else {
+    const ctx = canvas.getContext("2d");
+    const src = state.mode === 2 ? srcCanvases.depth : (state.mode === 3 ? srcCanvases.normal : srcCanvases.albedo);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const ox = state.mode === 0 ? -state.yaw * 2.5 : 0;
+    const oy = state.mode === 0 ? -state.pitch * 2.5 : 0;
+    ctx.drawImage(src, ox, oy);
+    if (state.flashlight && (state.mode === 0 || state.mode === 4)) {
+      const gx = state.lightX * canvas.width, gy = state.lightY * canvas.height;
+      const rg = ctx.createRadialGradient(gx, gy, 10, gx, gy, canvas.width * 0.55);
+      rg.addColorStop(0, `rgba(255,245,232,${Math.min(0.45, state.lightInt * 0.25)})`);
+      rg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.globalCompositeOperation = "screen";
+      ctx.fillStyle = rg; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.globalCompositeOperation = "source-over";
+    }
+  }
+  angleReadout.textContent = `${state.yaw.toFixed(1)}°, ${state.pitch.toFixed(1)}°`;
+  lightReadout.textContent = state.flashlight ? "ON" : "OFF";
+  modeReadout.textContent = MODE_NAMES[state.mode];
+}
+
+function tick(ts) {
+  const dt = state.lastTs ? Math.min(0.1, (ts - state.lastTs) / 1000) : 1 / 60;
+  state.lastTs = ts; state.clock += dt; state.frames++;
+  if (state.autoSway) {
+    state.targetYaw = Math.sin(state.clock * 1.45) * state.maxAngle;
+    state.targetPitch = Math.cos(state.clock * 0.95) * state.maxAngle * 0.45;
+  }
+  const k = 1 - Math.exp(-10 * dt);
+  state.yaw += (state.targetYaw - state.yaw) * k;
+  state.pitch += (state.targetPitch - state.pitch) * k;
+  renderFrame();
+  requestAnimationFrame(tick);
+}
+
+function loadImgFromSrc(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Image load failed"));
+    img.src = src;
+  });
+}
+
+async function applySlot(slot, src, labelText) {
+  const img = await loadImgFromSrc(src);
+  if (slot === "albedo") {
+    srcCanvases.albedo.width = img.naturalWidth;
+    srcCanvases.albedo.height = img.naturalHeight;
+    srcCanvases.albedo.getContext("2d").drawImage(img, 0, 0);
+    document.getElementById("slot-albedo-info").textContent = `${labelText} (${img.naturalWidth}×${img.naturalHeight})`;
+    if (srcCanvases.depth.width !== img.naturalWidth || srcCanvases.depth.height !== img.naturalHeight) {
+      const tmp = document.createElement("canvas");
+      tmp.width = img.naturalWidth; tmp.height = img.naturalHeight;
+      tmp.getContext("2d").drawImage(srcCanvases.depth, 0, 0, tmp.width, tmp.height);
+      srcCanvases.depth.width = tmp.width; srcCanvases.depth.height = tmp.height;
+      srcCanvases.depth.getContext("2d").drawImage(tmp, 0, 0);
+      if (!state.hasCustomNormal) synthesizeNormalFromDepthCanvas();
+    }
+  } else if (slot === "depth") {
+    const rainbow = normalizeDepthCanvas(img);
+    document.getElementById("slot-depth-info").textContent = `${labelText}${rainbow ? " · 彩虹已解码" : " · 灰度"}`;
+    if (!state.hasCustomNormal) synthesizeNormalFromDepthCanvas();
+  } else if (slot === "normal") {
+    const w = srcCanvases.albedo.width || img.naturalWidth;
+    const h = srcCanvases.albedo.height || img.naturalHeight;
+    srcCanvases.normal.width = w; srcCanvases.normal.height = h;
+    srcCanvases.normal.getContext("2d").drawImage(img, 0, 0, w, h);
+    state.hasCustomNormal = true;
+    document.getElementById("slot-normal-info").textContent = `${labelText} (已载入)`;
+  }
+  uploadTextures();
+}
+
+function setMode(m) {
+  state.mode = Math.max(0, Math.min(4, m));
+  document.querySelectorAll("#mode-buttons button").forEach(b => b.classList.toggle("active", Number(b.dataset.mode) === state.mode));
+}
+
+function toggleFlashlight() {
+  state.flashlight = !state.flashlight;
+  const btn = document.getElementById("btn-flashlight");
+  btn.setAttribute("aria-pressed", String(state.flashlight));
+  btn.classList.toggle("primary", state.flashlight);
+  btn.textContent = state.flashlight ? "手电筒：开启 (F)" : "手电筒：关闭 (F)";
+}
+
+// Bind controls
+document.querySelectorAll("#mode-buttons button").forEach(btn => btn.addEventListener("click", () => setMode(Number(btn.dataset.mode))));
+const bindRange = (id, key, fmt) => {
+  const el = document.getElementById(id), out = document.getElementById(id + "-v");
+  el.addEventListener("input", () => { state[key] = Number(el.value); out.textContent = fmt(state[key]); });
+};
+bindRange("depth-amt", "depthAmt", v => v.toFixed(3));
+bindRange("max-angle", "maxAngle", v => v.toFixed(1) + "°");
+bindRange("focus-plane", "focusPlane", v => v.toFixed(2));
+bindRange("light-int", "lightInt", v => v.toFixed(2));
+bindRange("light-z", "lightZ", v => v.toFixed(2));
+bindRange("spec-amt", "specAmt", v => v.toFixed(2));
+bindRange("ambient-amt", "ambientAmt", v => v.toFixed(2));
+
+document.getElementById("btn-flashlight").addEventListener("click", toggleFlashlight);
+document.getElementById("btn-invert-depth").addEventListener("click", e => {
+  state.invertDepth = !state.invertDepth;
+  e.currentTarget.classList.toggle("primary", state.invertDepth);
+});
+document.getElementById("btn-auto-sway").addEventListener("click", e => {
+  state.autoSway = !state.autoSway;
+  e.currentTarget.classList.toggle("primary", state.autoSway);
+});
+document.getElementById("btn-reset").addEventListener("click", () => {
+  state.autoSway = false; state.targetYaw = 0; state.targetPitch = 0;
+  state.lightX = 0.56; state.lightY = 0.38;
+  document.getElementById("btn-auto-sway").classList.remove("primary");
+});
+document.querySelectorAll("#light-swatches .swatch").forEach(sw => sw.addEventListener("click", () => {
+  document.querySelectorAll("#light-swatches .swatch").forEach(x => x.classList.remove("active"));
+  sw.classList.add("active");
+  state.lightColor = sw.dataset.rgb.split(",").map(Number);
+}));
+
+for (const slot of ["albedo", "depth", "normal"]) {
+  document.getElementById("file-" + slot).addEventListener("change", async e => {
+    const file = e.target.files?.[0]; if (!file) return;
+    const url = URL.createObjectURL(file);
+    try { await applySlot(slot, url, file.name); } finally { URL.revokeObjectURL(url); }
+  });
+}
+
+wrapEl.addEventListener("dragover", e => { e.preventDefault(); wrapEl.classList.add("dragging"); });
+wrapEl.addEventListener("dragleave", () => wrapEl.classList.remove("dragging"));
+wrapEl.addEventListener("drop", async e => {
+  e.preventDefault(); wrapEl.classList.remove("dragging");
+  const files = [...(e.dataTransfer?.files || [])].filter(f => f.type.startsWith("image/"));
+  for (const file of files) {
+    const n = file.name.toLowerCase();
+    const slot = n.includes("normal") || n.includes("_nrm") ? "normal" : (n.includes("depth") || n.includes("_dep") ? "depth" : "albedo");
+    const url = URL.createObjectURL(file);
+    try { await applySlot(slot, url, file.name); } finally { URL.revokeObjectURL(url); }
+  }
+});
+
+frameEl.addEventListener("pointermove", e => {
+  const r = frameEl.getBoundingClientRect();
+  const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+  state.lightX = nx; state.lightY = ny;
+  if (!state.autoSway) {
+    state.targetYaw = (nx - 0.5) * 2 * state.maxAngle;
+    state.targetPitch = (ny - 0.5) * 2 * state.maxAngle;
+  }
+}, { passive: true });
+frameEl.addEventListener("pointerleave", () => {
+  if (!state.autoSway) { state.targetYaw = 0; state.targetPitch = 0; }
+});
+
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k >= "1" && k <= "5") setMode(Number(k) - 1);
+  else if (k === "f") toggleFlashlight();
+  else if (k === "r") document.getElementById("btn-reset").click();
+});
+
+Object.defineProperty(window, "DepthNormalInspector", {
+  value: () => ({
+    ready: state.ready,
+    backend: state.backend,
+    mode: state.mode,
+    modeName: MODE_NAMES[state.mode],
+    flashlight: state.flashlight,
+    yaw: state.yaw,
+    pitch: state.pitch,
+    width: state.width,
+    height: state.height,
+    frames: state.frames,
+    hasCustomNormal: state.hasCustomNormal,
+  }),
+  writable: false, enumerable: false, configurable: false,
+});
+
+(async () => {
+  initWebGL();
+  makeFallbackArt();
+  if (INITIAL.albedo) await applySlot("albedo", INITIAL.albedo, INITIAL.albedoName || "albedo");
+  if (INITIAL.depth) await applySlot("depth", INITIAL.depth, INITIAL.depthName || "depth");
+  if (INITIAL.normal) await applySlot("normal", INITIAL.normal, INITIAL.normalName || "normal");
+  else uploadTextures();
+  state.ready = true;
+  requestAnimationFrame(tick);
+})();
+})();
+</script>
+</body>
+</html>

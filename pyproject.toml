@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "layered-25d-studio"
+version = "0.1.0"
+description = "Clean-room universal 2.5D layered illustration studio: Depth/Normal Inspector, Physical Flow Cards (Blender Cycles + Offline HTML), and Blender 2.5D Live2D Performance Puppets."
+readme = "README.md"
+license = { text = "AGPL-3.0-only" }
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "pillow>=10.0",
+    "scipy>=1.11",
+]
+
+[project.urls]
+Homepage = "https://github.com/qiaoqiao2521/layered-25d-studio"
+Repository = "https://github.com/qiaoqiao2521/layered-25d-studio"
+
+[project.optional-dependencies]
+fonts = ["fonttools>=4.40"]
+pinyin = ["pypinyin>=0.51"]
+
+[project.scripts]
+l25d = "layered25d.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

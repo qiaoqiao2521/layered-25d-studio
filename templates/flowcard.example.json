@@ -1,0 +1,33 @@
+{
+  "slug": "example_character",
+  "title_en": "SERAPHINA",
+  "title_cn": "示例角色 · 暮夜",
+  "series": "ARCHIVE",
+  "code": "S—01",
+  "subtitle": "COLLECTOR EDITION",
+  "motto_cn": "光影随倾斜沉降",
+  "serial_label": "01  /  01",
+  "edition_tag": "S-ARC / EDITION 001",
+  "archive_label": "OPTICAL RELIQUARY",
+  "material_tag_top": "BLACK PEARL",
+  "material_tag_bottom": "LIQUID FOIL",
+  "blurb": "透明流麻夹层随手势沉降，面部光学避让不糊眼，翻面可见独立背印与虹彩。",
+  "portrait_open": "path/to/portrait_open.png",
+  "portrait_half": null,
+  "portrait_closed": null,
+  "portrait_crop_region": null,
+  "portrait_scale": 1.0,
+  "portrait_offset_px": [0, 0],
+  "face_center_px": [630, 560],
+  "face_radii_px": [290, 295],
+  "particle_seed": 62197,
+  "fps": 24,
+  "duration_sec": 4,
+  "sim_hz": 120,
+  "render_resolution": [1120, 1400],
+  "cycles_samples": 35,
+  "theme": {
+    "accent_primary": "#94354b",
+    "accent_secondary": "#d5ad85"
+  }
+}

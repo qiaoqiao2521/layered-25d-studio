@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+work/
+out/
+qa/
+node_modules/
+*.blend1
+*.blend2
+*.mp4
+*.wav
+*.psd
+.DS_Store
+.env
