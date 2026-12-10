@@ -9,7 +9,7 @@
 | 检查深度、法线和光照 | 可运行的离线网页验货台 | [`l25d preview`](src/layered25d/preview/build_inspector.py) |
 | 制作实体流麻卡和交互预览 | 可运行的 Blender / HTML 管线 | [`l25d flowcard` 配置样例](templates/flowcard.example.json) |
 | 把已拆层的立绘绑成演出人偶 | 可运行的 PSD、时码、发束动力学与 Blender 管线 | [`l25d live2d` 配置样例](templates/live2d_rig.example.json) |
-| 按原片保住脸型、表演与运镜 | 正式制作流程，含最难近景试片、局部返修和成片验收 | [角色参考片制作与验收](docs/character-reference-workflow.md) |
+| 按原片保住脸型、表演与运镜 | 正式制作流程，含最难近景试片、局部返修和成片验收 | [角色参考片制作与验收](docs/character-reference-workflow.md) · [若娜瓦复刻案例](docs/cases/ronova-vertical.md) |
 | 做大幅抬手、迈步和近景穿插 | 肢体 IK 与多层舞台的设计和验收样例，附可运行的现有投影计算 | [肢体动画与多层摄影](docs/studies/ik-and-multiplane.md) |
 | 为网页或直播角色设计眼、发和遮挡 | 已核对的外部角色包与物理实现，供实时后端设计参考 | [LangCore 工程借鉴](docs/studies/langcore-live2d.md) |
 
