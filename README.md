@@ -1,6 +1,19 @@
 # layered-25d-studio
 
-独立原创架构的 **2.5D 分层立绘通用工作流工具仓**，覆盖从前期验货到正式交付的三条生产管线：
+面向分层插画的 **2.5D 制作工具与方法库**。从同一张立绘出发，可以检查深度与光照、制作实体收藏卡、绑定可编辑角色，或按参考视频制作短片。肢体大动作、多层摄影和实时角色共用画布坐标与图层遮挡的约定。
+
+## 按制作目标进入
+
+| 想做什么 | 当前可用内容 | 入口 |
+| --- | --- | --- |
+| 检查深度、法线和光照 | 可运行的离线网页验货台 | [`l25d preview`](src/layered25d/preview/build_inspector.py) |
+| 制作实体流麻卡和交互预览 | 可运行的 Blender / HTML 管线 | [`l25d flowcard` 配置样例](templates/flowcard.example.json) |
+| 把已拆层的立绘绑成演出人偶 | 可运行的 PSD、时码、发束动力学与 Blender 管线 | [`l25d live2d` 配置样例](templates/live2d_rig.example.json) |
+| 按原片保住脸型、表演与运镜 | 正式制作流程，含最难近景试片、局部返修和成片验收 | [角色参考片制作与验收](docs/character-reference-workflow.md) |
+| 做大幅抬手、迈步和近景穿插 | 肢体 IK 与多层舞台的设计和验收样例，附可运行的现有投影计算 | [肢体动画与多层摄影](docs/studies/ik-and-multiplane.md) |
+| 为网页或直播角色设计眼、发和遮挡 | 已核对的外部角色包与物理实现，供实时后端设计参考 | [LangCore 工程借鉴](docs/studies/langcore-live2d.md) |
+
+## 现有制作工具
 
 1. **深度图 + 法线图离线交互验货台（`l25d preview`）**
    - 纯本地零外网（严格 CSP），WebGL2 视差浮雕 + 法线手电筒光照（无 WebGL2 时自动回落 Canvas2D）。
