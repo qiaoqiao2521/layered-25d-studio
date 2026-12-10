@@ -69,6 +69,7 @@ def build_inspector_html(
         nrm = derive_normal_from_depth(depth_gray, strength=normal_strength)
         payload["normal"] = _encode_png_data_uri(nrm)
         payload["normalName"] = "derived_normal_from_depth.png"
+        payload["autoNormal"] = True
         derived_normal = True
 
     footer_note = "预装离线验货页" if payload else "通用拖拽工作台"
@@ -76,7 +77,7 @@ def build_inspector_html(
         template.replace("@@PAGE_TITLE@@", html.escape(title))
         .replace("@@HEADER_TITLE@@", html.escape(title))
         .replace("@@FOOTER_NOTE@@", html.escape(footer_note))
-        .replace("@@INITIAL_PAYLOAD_JSON@@", json.dumps(payload, ensure_ascii=False))
+        .replace("@@INITIAL_PAYLOAD_JSON@@", json.dumps(payload, ensure_ascii=False).replace("<", r"\u003c"))
     )
 
     # Syntax-check inline JS with node if available.

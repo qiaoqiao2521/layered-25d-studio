@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "layered-25d-studio"
-version = "0.1.0"
+version = "0.2.0"
 description = "Clean-room universal 2.5D layered illustration studio: Depth/Normal Inspector, Physical Flow Cards (Blender Cycles + Offline HTML), and Blender 2.5D Live2D Performance Puppets."
 readme = "README.md"
 license = { text = "AGPL-3.0-only" }
@@ -28,3 +28,7 @@ l25d = "layered25d.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"layered25d.flowcard" = ["*.html", "*.js", "*.cjs"]
+"layered25d.preview" = ["*.html", "*.js", "*.cjs"]

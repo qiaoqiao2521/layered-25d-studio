@@ -81,6 +81,16 @@ async function main() {
     const flashOff = await page.evaluate(() => window.DepthNormalInspector());
     Assert.equal(flashOff.flashlight, false);
 
+    if (init.backend === "webgl2") {
+      await page.keyboard.press("1");
+      await page.keyboard.press("e");
+      Assert.equal(await page.evaluate(() => window.DepthNormalInspector().risk), true);
+      await page.keyboard.press("e");
+      await page.locator('#lights [data-light="1"]').click();
+      Assert.equal(await page.evaluate(() => window.DepthNormalInspector().lightMode), 1);
+      await page.locator('#lights [data-light="2"]').click();
+      Assert.equal(await page.evaluate(() => window.DepthNormalInspector().lightMode), 2);
+    }
     const report = {
       pass: true,
       html: Path.resolve(htmlPath),

@@ -65,6 +65,12 @@ class FlowCardSpec:
     material_tag_bottom: str = "LIQUID FOIL"
     blurb: str = "细碎珠光在透明夹层里随手势流动，面部保持纯净无遮挡，翻面可见独立背印与虹彩。"
     portrait_open: str = ""
+    # Artwork sheets share portrait coordinates. Tooling plates use card UVs.
+    depth_rear: str | None = None
+    depth_front: str | None = None
+    custom_border: str | None = None
+    custom_back: str | None = None
+    emboss_height: str | None = None
     portrait_half: str | None = None
     portrait_closed: str | None = None
     portrait_crop_region: list[int] | None = None
@@ -119,6 +125,9 @@ class FlowCardSpec:
             material_tag_bottom=str(raw.get("material_tag_bottom", "LIQUID FOIL")),
             blurb=str(raw.get("blurb", cls.blurb)),
             portrait_open=str(raw["portrait_open"]),
+            depth_rear=raw.get("depth_rear"), depth_front=raw.get("depth_front"),
+            custom_border=raw.get("custom_border"), custom_back=raw.get("custom_back"),
+            emboss_height=raw.get("emboss_height"),
             portrait_half=raw.get("portrait_half"),
             portrait_closed=raw.get("portrait_closed"),
             portrait_crop_region=raw.get("portrait_crop_region"),

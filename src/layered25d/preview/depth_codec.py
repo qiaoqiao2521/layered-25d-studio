@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, uniform_filter
 
 
 def _rgb_to_hsv_np(rgb_u8: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -62,7 +62,10 @@ def normalize_depth_map(
         raw = np.asarray(image.convert("L"), dtype=np.float32) / 255.0
 
     if smooth_sigma > 0:
-        raw = gaussian_filter(raw.astype(np.float32), sigma=smooth_sigma)
+        # Average quantisation noise without turning a depth step into a fake bevel.
+        mean = gaussian_filter(raw, sigma=smooth_sigma, mode="nearest")
+        var = np.maximum(0.0, gaussian_filter(raw*raw, smooth_sigma, mode="nearest") - mean*mean)
+        raw = raw + (mean - raw) / (1.0 + var / (3.0/255.0)**2)
 
     lo, hi = float(np.quantile(raw, 0.005)), float(np.quantile(raw, 0.995))
     if hi - lo > 1e-5:
@@ -88,18 +91,43 @@ def derive_normal_from_depth(
     strength: float = 3.2,
     smooth_sigma: float = 0.8,
 ) -> Image.Image:
-    """Synthesize an OpenGL tangent-space normal map (R=+X, G=+Y up, B=+Z out) from grayscale depth."""
+    """Derive surface normals at three screen-relative scales, not from albedo.
+
+    Measure the slope over areas, not pairs of adjacent quantised pixels. The
+    short image dimension is our depth unit so changing input resolution does
+    not flatten relief. Saturate steep slopes: a depth discontinuity is not a
+    front-facing cliff for lighting purposes. Positive tangent Y points up.
+    """
     h = np.asarray(depth_gray.convert("L"), dtype=np.float32) / 255.0
-    if smooth_sigma > 0:
-        h = gaussian_filter(h, sigma=smooth_sigma)
-    # Scharr-like gradient along X (right) and Y (down).
-    dy, dx = np.gradient(h)
-    nx = -dx * strength
-    ny = dy * strength  # +Y is up in OpenGL tangent space
-    nz = np.ones_like(h, dtype=np.float32)
-    length = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-8
-    nx /= length
-    ny /= length
-    nz /= length
-    rgb = np.stack([(nx * 0.5 + 0.5), (ny * 0.5 + 0.5), (nz * 0.5 + 0.5)], axis=-1)
-    return Image.fromarray(np.uint8(np.clip(np.rint(rgb * 255.0), 0, 255)), "RGB")
+    short = min(h.shape)
+    dx, dy = np.zeros_like(h), np.zeros_like(h)
+    for factor, weight in ((1, 0.22), (3, 0.43), (7, 0.35)):
+        r = max(1, int(np.floor(short / 512 * max(0.0, smooth_sigma) / 0.8 * factor + .5)))
+        def box(a):
+            return uniform_filter(a, size=2*r+1, mode="nearest")
+        # Inside one surface, suppress depth coding noise. Across a true step
+        # keep the local depth; do not manufacture a rounded lighting halo.
+        mean = box(h)
+        var = np.maximum(0.0, box(h*h) - mean*mean)
+        a = var / (var + (3/255)**2)
+        sm = box(a)*h + box((1-a)*mean) if smooth_sigma > 0 else h
+        for axis, total, sign in ((1, dx, -1), (0, dy, 1)):
+            indices = np.arange(h.shape[axis])
+            left = sm - np.take(sm, np.maximum(0, indices-r), axis=axis)
+            right = np.take(sm, np.minimum(h.shape[axis]-1, indices+r), axis=axis) - sm
+            # One-sided estimates on a discontinuity. If neither side is on
+            # the same surface (e.g. a 1px strand), don't invent its normal.
+            wl = 1.0/(1.0 + (np.abs(left)/0.05)**4)
+            wr = 1.0/(1.0 + (np.abs(right)/0.05)**4)
+            g = (left*wl + right*wr) / np.maximum(0.20, wl+wr)
+            total += sign * weight/r * g
+    gain = short * strength / 12.0
+    dx *= gain
+    dy *= gain
+    slope = np.hypot(dx, dy)
+    limit = 1.8
+    k = np.tanh(slope / limit) * limit / np.maximum(slope, 1e-12)
+    nx, ny = dx*k, dy*k
+    length = np.sqrt(1.0 + nx*nx + ny*ny)
+    v = np.stack((nx, ny, np.ones_like(h)), axis=-1) / length[..., None]
+    return Image.fromarray(np.rint((v * 0.5 + 0.5) * 255).astype(np.uint8), "RGB")

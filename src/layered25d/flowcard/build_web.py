@@ -47,7 +47,14 @@ def build_card_web(spec: FlowCardSpec, work_dir: str | Path, out_html: str | Pat
     face_css = f"{(frx + 15) / w:.5%} {(fry + 19) / h:.5%} at {fx / w:.5%} {fy / h:.5%}"
     face_js = f"{{x:{fx * 0.5:.2f},y:{fy * 0.5:.2f},rx:{(frx + 6) * 0.5:.2f},ry:{(fry + 9) * 0.5:.2f}}}"
 
+    # CSS stage's fixed 1040px perspective. Preserve the mid-plane projection
+    # at zero tilt: scale(z) = (f-z) / (f-mid); rotation reintroduces parallax.
+    depths = manifest.get("depth_layers", [])
     tokens = {
+        "@@PERIMETER_JS@@": json.dumps([[x / w, y / h] for x, y in manifest["outer_px"]]),
+        "@@PEARL_JS@@": TEMPLATE_PATH.with_name("pearl.js").read_text(encoding="utf-8"),
+        "@@ART_REAR@@": '<div class="layer window-clip" style="--depth:1.35px;--reg-scale:1.001736"><img src="@@DEPTH_REAR@@" alt=""></div>' if "depth_rear" in depths else "",
+        "@@ART_FRONT@@": '<div class="layer window-clip" style="--depth:5.6px;--reg-scale:.997637"><img src="@@DEPTH_FRONT@@" alt=""></div>' if "depth_front" in depths else "",
         "@@PAGE_TITLE@@": html.escape(f"{spec.title_cn} · {spec.series}｜{spec.code} 流麻收藏卡"),
         "@@ACCENT_PRIMARY@@": spec.theme["accent_primary"],
         "@@ACCENT_SECONDARY@@": spec.theme["accent_secondary"],
@@ -83,6 +90,7 @@ def build_card_web(spec: FlowCardSpec, work_dir: str | Path, out_html: str | Pat
         "CHROME_FRONT": "chrome_front",
         "BACK": "back",
     }
+    img_map.update({n.upper(): n for n in depths})
     img_receipts: dict[str, Any] = {}
     for tok, name in img_map.items():
         p = art_dir / f"{name}.png"

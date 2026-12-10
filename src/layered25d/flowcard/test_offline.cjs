@@ -19,8 +19,12 @@ const { chromium } = require(playwrightPath);
 const hash = bytes => Crypto.createHash("sha256").update(bytes).digest("hex");
 const avgCol = (snap, idx) => snap.grains.reduce((acc, g) => acc + g[idx], 0) / snap.grains.length;
 
-async function attach(browser, opts, href) {
+async function attach(browser, opts, href, cpuOnly=false) {
   const ctx = await browser.newContext({ offline: true, ...opts });
+  if(cpuOnly) await ctx.addInitScript(()=>{
+    const get=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(type,...args){return type==="webgl2"?null:get.call(this,type,...args)};
+  });
   const external = [];
   const errors = [];
   await ctx.route(/^(?:https?|wss?):/i, route => {
@@ -43,14 +47,16 @@ async function main() {
   const browser = await chromium.launch({
     executablePath: chromeBin,
     headless: true,
-    args: ["--disable-dev-shm-usage", "--host-resolver-rules=MAP * ~NOTFOUND"],
+    args: ["--enable-unsafe-swiftshader", "--disable-dev-shm-usage", "--host-resolver-rules=MAP * ~NOTFOUND"],
   });
   try {
     const d = await attach(browser, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, href);
     const p = d.page;
     Assert.equal(await p.evaluate(() => navigator.onLine), false);
 
-    const z0 = await p.evaluate(() => window.FlowCardInspect());
+    const z0 = await p.evaluate(() => window.FlowCardInspect(true));
+    Assert.equal(z0.fluid.faceAlpha,0,"front mica pass must leave eye core clear");
+    Assert.equal(z0.fluid.backend,"webgl2","headless software WebGL2 path must compile");
     await p.screenshot({ path: Path.join(qaDir, "01_desktop_front.jpg"), type: "jpeg", quality: 92 });
     await p.waitForFunction(x => window.FlowCardInspect().time > x + 0.52, z0.time);
     const z1 = await p.evaluate(() => window.FlowCardInspect());
@@ -117,7 +123,13 @@ async function main() {
     Assert.ok(mobileMetrics.cardW > 220);
     const mobBuf = await m.page.screenshot({ path: Path.join(qaDir, "04_mobile_front.jpg"), type: "jpeg", quality: 92 });
 
+    const fallback=await attach(browser,{viewport:{width:393,height:852}},href,true);
+    const cpu=await fallback.page.evaluate(()=>window.FlowCardInspect(true));
+    Assert.equal(cpu.fluid.backend,"canvas2d");Assert.equal(cpu.fluid.faceAlpha,0);
+    Assert.deepEqual([...d.external,...m.external,...fallback.external],[]);
+    Assert.deepEqual([...d.errors,...m.errors,...fallback.errors],[]);
     const report = {
+      fluid_backend:z0.fluid.backend,fallback_backend:cpu.fluid.backend,front_mica_eye_alpha:z0.fluid.faceAlpha,
       pass: true,
       html: Path.resolve(htmlFile),
       external_requests: d.external.length + m.external.length,

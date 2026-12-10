@@ -11,6 +11,7 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 
 from ..core.manifest import write_json
+from .performance import blink_amount, coarticulate
 from .spec import HairStrandSpec, PuppetRigSpec
 
 
@@ -18,7 +19,7 @@ def _head_curve(mode: str, t: np.ndarray, duration: float, beats: list[tuple[flo
     if mode == "idle":
         phase = t * 2.0 * np.pi / max(duration, 1e-3)
         return np.deg2rad(
-            np.stack(
+            np.array([1.38, 1.75, 1.28]) * np.stack(
                 (
                     1.53 * np.sin(phase * 2.0) * (0.83 + 0.17 * np.cos(phase)),
                     2.88 * np.sin(phase),
@@ -42,10 +43,10 @@ def _head_curve(mode: str, t: np.ndarray, duration: float, beats: list[tuple[flo
         ctrl[:, 2] += 0.30 * amp * pulse
     ctrl = np.clip(ctrl, -np.array([2.5, 4.0, 2.0]), np.array([2.5, 4.0, 2.0]))
     ctrl[0] = 0.0
-    return np.deg2rad(ctrl)
+    return np.deg2rad(ctrl * np.array([1.45, 1.70, 1.28]))
 
 
-def _solve_strand(head: np.ndarray, mode: str, strand: HairStrandSpec, sim_hz: int, fps: int) -> np.ndarray:
+def _solve_strand(head: np.ndarray, mode: str, strand: HairStrandSpec, sim_hz: int, fps: int, wind_gain: float = 2.35) -> np.ndarray:
     dt = 1.0 / sim_hz
     stride = sim_hz // fps
     w = 2.0 * np.pi * strand.frequency_hz
@@ -61,7 +62,7 @@ def _solve_strand(head: np.ndarray, mode: str, strand: HairStrandSpec, sim_hz: i
     x = np.zeros(3)
     out = np.empty_like(cur)
     phi = strand.phase
-    amp_rad = math.radians(strand.gust_deg)
+    amp_rad = math.radians(strand.gust_deg) * wind_gain
     for j, tm in enumerate(ts):
         air = amp_rad * np.array(
             [
@@ -125,7 +126,9 @@ def solve_motions(
                 beats.append((pk / float(fps), float(energy[pk])))
 
         head = _head_curve(mode, t, dur, beats)
-        sols = {s.layer_id: _solve_strand(head, mode, s, sim_hz, fps) for s in spec.hair_strands}
+        head *= float(spec.performance.get("head_gain",1.0))
+        sols = {s.layer_id: _solve_strand(head, mode, s, sim_hz, fps,
+                spec.performance.get("wind_gain",2.35)) for s in spec.hair_strands}
 
         if mode == "idle":
             blink_t = [dur * 0.21, dur * 0.73]
@@ -135,10 +138,6 @@ def solve_motions(
                 ix = np.arange(max(4, int(q * fps) - 4), min(n_frames - 4, int(q * fps) + 5))
                 if len(ix):
                     blink_t[j] = float(ix[int(np.argmin(rms[ix]))]) / float(fps)
-
-        def eye_state(fi: int, right_offset: int) -> str:
-            dist = min(abs(fi - round(q * fps) - right_offset) for q in blink_t)
-            return "closed" if dist <= 1 else ("half" if dist <= 3 else "open")
 
         poses: list[dict[str, Any]] = []
         for i in range(n_frames + 1):
@@ -181,17 +180,24 @@ def solve_motions(
                 gaze = (0.0, 0.0)
                 bl = br = "neutral"
 
+            closure = blink_amount(sec, blink_t)
+            look = np.asarray(gaze, dtype=float)
+            # Saccade settling: small transient overshoot after a blink, on both eyes.
+            age = min((sec - peak for peak in blink_t if sec >= peak), default=10.0)
+            recoil = math.exp(-age / .095) * math.sin(age * math.tau / .17)
+            look += np.array([1.25 * recoil, 0.75 * recoil + 1.15 * closure])
+            eye_class = "closed" if closure >= .97 else ("half" if closure >= .25 else "open")
             poses.append(
                 {
                     "f": i,
                     "time": round(sec, 5),
                     "head": head[i * stride].tolist(),
                     "breath": float(breath),
-                    "eye": [eye_state(i, 0), eye_state(i, 1)],
+                    "eye": [eye_class, eye_class], "blink": closure,
                     "brow": [bl, br],
                     "mouth": mouth,
                     "mouth_open": float(mouth_open),
-                    "gaze_px": [float(gaze[0]), float(gaze[1])],
+                    "gaze_px": [float(look[0]), float(look[1])],
                     "rms": float(rms[i]),
                     "hair": {k: arr[i].tolist() for k, arr in sols.items()},
                     "orbit": float(orbit),
@@ -199,6 +205,25 @@ def solve_motions(
                 }
             )
 
+        coarticulate(poses, fps)
+        # Curvature travels along the strand: spring position at the middle,
+        # a lower-pass delayed follow-through at the free tip, independent of the root.
+        for strand in spec.hair_strands:
+            key = strand.layer_id
+            mid = np.asarray([p["hair"][key] for p in poses])
+            tau = 1 / (math.tau * max(.4, strand.frequency_hz))
+            keep = math.exp(-1 / (fps * tau))
+            # Warm up from an entire cycle for seamless idle derivatives.
+            seq = np.concatenate((mid[:-1], mid), axis=0) if mode == "idle" else mid
+            prev = seq[0].copy()
+            delayed = []
+            for v0 in seq:
+                prev = keep * prev + (1-keep)*v0
+                delayed.append(prev.copy())
+            tip = np.asarray(delayed[-len(mid):])
+            tip -= tip[0].copy()
+            for p,val in zip(poses,tip):
+                p.setdefault("hair_tip",{})[key] = val.tolist()
         if mode == "idle":
             poses[-1] = {**poses[0], "f": n_frames, "time": round(dur, 5)}
 

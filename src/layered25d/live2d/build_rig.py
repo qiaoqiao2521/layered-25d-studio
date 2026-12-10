@@ -13,6 +13,9 @@ from bpy_extras.anim_utils import action_get_channelbag_for_slot
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 import numpy as np
+# Blender invokes this file as --python, outside a package.
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from performance import MOUTH_STATES, eye_profile, eye_lines
 
 
 def _parse_args() -> argparse.Namespace:
@@ -31,6 +34,13 @@ def _make_stage_backdrop_image(w: int, h: int, top_rgb: list[int], bot_rgb: list
     top = np.array(top_rgb, dtype=np.float32) / 255.0
     bot = np.array(bot_rgb, dtype=np.float32) / 255.0
     rgb = np.clip((top * (1.0 - t[..., None]) + bot * t[..., None]) * (0.72 + 0.48 * radial[..., None]), 0.0, 1.0)
+    # Broad bounced light framed by a cooler vignette. The central key and the
+    # offset rim deliberately have different aspect ratios, like two softboxes.
+    u, v = xx / w, yy / h
+    key = np.exp(-((u-.30)/.36)**2 - ((v-.36)/.33)**2)
+    rim = np.exp(-((u-.86)/.20)**2 - ((v-.65)/.52)**2)
+    rgb = np.clip(rgb + key[...,None]*(top+.035)*.56
+                  + rim[...,None]*(top[::-1]+.015)*.34,0,1)
     # Blender image buffers are bottom-to-top RGBA float32
     rgba = np.concatenate([rgb[::-1], np.ones((h, w, 1), dtype=np.float32)], axis=-1)
     im = bpy.data.images.new("stage_backdrop.png", width=w, height=h, alpha=False)
@@ -64,6 +74,7 @@ def main() -> None:
     fps = int(spec.get("fps", 30))
     res_x, res_y = [int(v) for v in spec.get("render_resolution", [1080, 1920])]
     title = str(spec.get("title", "2.5D Puppet"))
+    perf=spec.get("performance",{})
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -105,6 +116,25 @@ def main() -> None:
 
     z_map = {lay["id"]: float(lay["z"]) for lay in manifest["layers"]}
     hair_roots = {s["layer_id"]: [tuple(pt) for pt in s["anchors_px"]] for s in spec.get("hair_strands", []) if s["layer_id"] in z_map}
+
+    layers = {l["id"]: l for l in manifest["layers"]}
+    def raster(layer):
+        im=bpy.data.images.load(str(asset_root/layer["file"]),check_existing=True)
+        im.colorspace_settings.name="Non-Color"
+        iw,ih=im.size
+        buf=np.empty(iw*ih*4,dtype=np.float32)
+        im.pixels.foreach_get(buf)
+        return buf.reshape(ih,iw,4)[::-1]
+
+    profiles = {}
+    for side in ("L","R"):
+        lid = layers.get("lid_"+side+"_closed")
+        white = layers.get("sclera_"+side)
+        if lid and white and "lid_"+side+"_open" in layers:
+            profiles[side]=eye_profile(raster(white),white["bbox"],raster(lid),lid["bbox"])
+
+    mouth_art={st:layers["mouth_"+st] for st in MOUTH_STATES if "mouth_"+st in layers}
+    joined_lips = "closed" in mouth_art and len(mouth_art)>1
 
     def rel(x: float, y: float, z: float) -> Vector:
         sc = (cam_dist - z) / cam_dist
@@ -175,11 +205,15 @@ def main() -> None:
     for cat, states in state_tables.items():
         for side in (["L", "R"] if cat != "mouth" else [""]):
             k = f"{cat}_{side}" if side else cat
-            rig[k] = 0
+            rig[k] = 0.0 if cat == "eye" else 0
             rig.id_properties_ui(k).update(min=0, max=len(states) - 1, description=" / ".join(f"{i} {st}" for i, st in enumerate(states)))
     for k, lo, hi in (("gaze_x", -9.0, 9.0), ("gaze_y", -6.0, 6.0), ("jaw_open", 0.0, 1.0)):
         rig[k] = 0.0
         rig.id_properties_ui(k).update(min=lo, max=hi)
+
+    for st in MOUTH_STATES:
+        rig["mix_"+st] = 1.0 if st=="closed" else 0.0
+    rig["pose_yaw"]=rig["pose_pitch"]=rig["air_phase"]=0.0
 
     def add_driver(port, path: str, expr: str, args_list: list[tuple[str, str]], idx: int = -1):
         fc = port.driver_add(path, idx)
@@ -220,6 +254,7 @@ def main() -> None:
         em = ns.new("ShaderNodeEmission")
         t = tex_node(ns, img_path)
         if is_bg:
+            add_driver(em.inputs["Strength"],"default_value",f"1+{float(perf.get('stage_breath',.035))}*(1-cos(v))",[("v","air_phase")])
             co = ns.new("ShaderNodeTexCoord")
             lk(co.outputs["Window"], t.inputs[0])
             lk(t.outputs[0], em.inputs[0])
@@ -248,7 +283,54 @@ def main() -> None:
             alpha_out = mul.outputs[0]
         else:
             lk(uv.outputs[0], t.inputs[0])
-        lk(t.outputs[0], em.inputs[0])
+        color_out=t.outputs[0]
+        if k=="mouth_closed" and joined_lips:
+            # One carrier, one optical surface. Accumulate straight-alpha art in
+            # premultiplied space first; independent translucent mouth planes would
+            # leave holes or ghost ink where two vowels overlap.
+            asum=None;csum=None
+            for st,part in mouth_art.items():
+                tt=t if st=="closed" else tex_node(ns,asset_root/part["file"])
+                if st!="closed":lk(uv.outputs[0],tt.inputs[0])
+                wgt=ns.new("ShaderNodeMath");wgt.operation="MULTIPLY"
+                lk(tt.outputs["Alpha"],wgt.inputs[0])
+                add_driver(wgt.inputs[1],"default_value","v",[("v","mix_"+st)])
+                pre=ns.new("ShaderNodeVectorMath");pre.operation="SCALE"
+                lk(tt.outputs[0],pre.inputs[0]);lk(wgt.outputs[0],pre.inputs["Scale"])
+                if asum is None:asum=wgt.outputs[0];csum=pre.outputs[0]
+                else:
+                    add=ns.new("ShaderNodeMath");add.operation="ADD";lk(asum,add.inputs[0]);lk(wgt.outputs[0],add.inputs[1]);asum=add.outputs[0]
+                    plus=ns.new("ShaderNodeVectorMath");plus.operation="ADD";lk(csum,plus.inputs[0]);lk(pre.outputs[0],plus.inputs[1]);csum=plus.outputs[0]
+            den=ns.new("ShaderNodeMath");den.operation="MAXIMUM";den.inputs[1].default_value=1e-6;lk(asum,den.inputs[0])
+            inv=ns.new("ShaderNodeMath");inv.operation="DIVIDE";inv.inputs[0].default_value=1;lk(den.outputs[0],inv.inputs[1])
+            straight=ns.new("ShaderNodeVectorMath");straight.operation="SCALE";lk(csum,straight.inputs[0]);lk(inv.outputs[0],straight.inputs["Scale"])
+            color_out,alpha_out=straight.outputs[0],asum
+        def gain(signal):
+            nonlocal alpha_out
+            mul=ns.new("ShaderNodeMath"); mul.operation="MULTIPLY"
+            lk(alpha_out,mul.inputs[0]);lk(signal,mul.inputs[1])
+            alpha_out=mul.outputs[0]
+
+        side=k[-1]
+        if side in profiles and (k.startswith("sclera_") or k.startswith("iris_")):
+            # Both pupils and the eye white see exactly the same moving slit.
+            # Registration UVs keep this clip still during a pupil saccade.
+            bounds=ns.new("ShaderNodeUVMap");bounds.uv_map="Lid aperture"
+            split=ns.new("ShaderNodeSeparateXYZ");lk(bounds.outputs[0],split.inputs[0])
+            mn=ns.new("ShaderNodeMath");mn.operation="MINIMUM"
+            lk(split.outputs[0],mn.inputs[0]);lk(split.outputs[1],mn.inputs[1])
+            diff=ns.new("ShaderNodeMath");diff.operation="SUBTRACT";lk(mn.outputs[0],diff.inputs[0])
+            add_driver(diff.inputs[1],"default_value","v*.5-.035",[("v","eye_"+side)])
+            sharp=ns.new("ShaderNodeMath");sharp.operation="MULTIPLY";sharp.use_clamp=True
+            sharp.inputs[1].default_value=35;lk(diff.outputs[0],sharp.inputs[0])
+            neutral=ns.new("ShaderNodeMath");neutral.operation="MAXIMUM";lk(sharp.outputs[0],neutral.inputs[0])
+            add_driver(neutral.inputs[1],"default_value","max(0,1-100*v)",[("v","eye_"+side)])
+            gain(neutral.outputs[0])
+        if not joined_lips and k.startswith("mouth_") and k[6:] in MOUTH_STATES:
+            strength=ns.new("ShaderNodeValue")
+            add_driver(strength.outputs[0],"default_value","v",[("v","mix_"+k[6:])])
+            gain(strength.outputs[0])
+        lk(color_out, em.inputs[0])
         trans = ns.new("ShaderNodeBsdfTransparent")
         mix = ns.new("ShaderNodeMixShader")
         lk(alpha_out, mix.inputs[0])
@@ -283,6 +365,14 @@ def main() -> None:
             for lp in me.loops:
                 x, y = xy[lp.vertex_index]
                 uv.data[lp.index].uv = ((x - xx0) / (xx1 - xx0), 1.0 - (y - yy0) / (yy1 - yy0))
+        side=k[-1]
+        if side in profiles and (k.startswith("iris_") or k.startswith("sclera_")):
+            uv=me.uv_layers.new(name="Lid aperture")
+            for lp in me.loops:
+                x,y=xy[lp.vertex_index]
+                top,base,seal=eye_lines(profiles[side],x)
+                c=min(max(seal,top+.25),base-.25)
+                uv.data[lp.index].uv=((y-top)/max(.25,c-top),(base-y)/max(.25,base-c))
         o = bpy.data.objects.new(k, me)
         o.location.z = z
         col.objects.link(o)
@@ -291,6 +381,37 @@ def main() -> None:
     bg_img = _make_stage_backdrop_image(res_x, res_y, spec.get("backdrop_color_top", [28, 18, 38]), spec.get("backdrop_color_bottom", [8, 6, 14]))
     bg_obj, _ = build_plane_mesh("Backdrop | stage", (-2700, -3200, w_px + 2700, h_px + 3200), -1.1, 1, 1, [0, 0, w_px, h_px], c_stage)
     bg_obj.data.materials.append(build_layer_mat("Stage", bg_img, [0, 0, w_px, h_px], is_bg=True))
+
+    # True near/far depth planes. Generated alpha discs remain packed / offline;
+    # the bright inner core and wide halo use a single premultiplied-safe shader.
+    rng=np.random.default_rng(154)
+    for near,n in ((False,29),(True,9)):
+        col=new_col("Atmosphere | near dust" if near else "Atmosphere | far dust")
+        mat=bpy.data.materials.new(col.name);mat.use_nodes=True;mat.surface_render_method="BLENDED"
+        ns=mat.node_tree.nodes;ns.clear();link=mat.node_tree.links.new
+        uv=ns.new("ShaderNodeTexCoord"); dist=ns.new("ShaderNodeVectorMath");dist.operation="DISTANCE"
+        link(uv.outputs["UV"],dist.inputs[0]);dist.inputs[1].default_value=(.5,.5,0)
+        fall=ns.new("ShaderNodeValToRGB");r=fall.color_ramp;r.interpolation="EASE"
+        r.elements[0].color=(.42 if near else .60,)*3+(1,)
+        r.elements[1].position=.49;r.elements[1].color=(0,0,0,1)
+        el=r.elements.new(.14 if near else .09);el.color=(.11,)*3+(1,)
+        link(dist.outputs["Value"],fall.inputs[0])
+        em=ns.new("ShaderNodeEmission");em.inputs[0].default_value=(.61,.37,.51,1) if near else (.46,.40,.57,1)
+        tr=ns.new("ShaderNodeBsdfTransparent");mix=ns.new("ShaderNodeMixShader")
+        link(fall.outputs[0],mix.inputs[0]);link(tr.outputs[0],mix.inputs[1]);link(em.outputs[0],mix.inputs[2])
+        out=ns.new("ShaderNodeOutputMaterial");link(mix.outputs[0],out.inputs[0])
+        z=.17 if near else -.54
+        for j in range(n):
+            # Reserve the portrait's central face corridor in front; back dust is occluded by art.
+            u0=rng.uniform(.08,.92);v0=rng.uniform(-.03,1.02)
+            if near and .22<u0<.78 and v0<.51: u0=.12 if u0<.5 else .88
+            x,y=u0*w_px,v0*h_px
+            radius=h_px*rng.uniform(*((.0018,.0043) if near else (.0009,.0023)))
+            d,_=build_plane_mesh("Dust "+str(j),(x-radius,y-radius,x+radius,y+radius),z,1,1,[x-radius,y-radius,x+radius,y+radius],col)
+            d.data.materials.append(mat)
+            phi=float(rng.uniform(0,math.tau));amp=frame_h*(.014 if near else .007)
+            for ax,trig in ((0,"sin"),(1,"cos")):
+                add_driver(d,"location",f"{amp}*{trig}(v+{phi})",[("v","air_phase")],ax)
 
     def smooth01(v: float) -> float:
         v = max(0.0, min(1.0, v))
@@ -311,6 +432,20 @@ def main() -> None:
     clips_meta = manifest.get("clips", {})
     body_cut = float(spec.get("body_cutoff_y", h_px * 0.55))
     objects = {}
+    face_box=layers.get("face_base",{"bbox":[.32*w_px,.06*h_px,.65*w_px,.29*h_px]})["bbox"]
+    fw,fh=face_box[2]-face_box[0],face_box[3]-face_box[1]
+    def center(name, fallback):
+        bx0=layers.get(name,{}).get("bbox")
+        return ((bx0[0]+bx0[2])/2,(bx0[1]+bx0[3])/2) if bx0 else fallback
+    mx,my=center("mouth_closed",((face_box[0]+face_box[2])/2,face_box[1]+fh*.74))
+    nose_x,nose_y=center("nose",(mx,my-.16*fh))
+    def facial_depth(x,y):
+        # Shallow convex cheeks with a narrower nasal ridge; sampling the *same*
+        # physical surface for skin and all its printed features avoids sliding ink.
+        e=((x-nose_x)/(.47*fw))**2+((y-nose_y)/(.41*fh))**2
+        ridge=((x-nose_x)/(.11*fw))**2+((y-nose_y)/(.125*fh))**2
+        return fw*(.19*math.exp(-e)+.075*math.exp(-ridge))*float(perf.get("facial_relief_gain",1.0))
+
 
     for lay in manifest["layers"]:
         k = lay["id"]
@@ -326,8 +461,10 @@ def main() -> None:
         if k in hair_roots or k in ("body", "face_base"):
             nx_g = max(7, round(42 * (x1 - x0) / max(1, max(x1 - x0, y1 - y0))))
             ny_g = max(7, round(54 * (y1 - y0) / max(1, max(x1 - x0, y1 - y0))))
+        elif k.startswith(("lid_","iris_","sclera_")):
+            nx_g, ny_g = 24, 14
         else:
-            nx_g, ny_g = 6, 5
+            nx_g, ny_g = 10, 8
         col = c_hair if (k in hair_roots or k.startswith("clip_")) else (c_body if k in ("body", "face_base") else c_face)
         o, xy = build_plane_mesh(k, (x0, y0, x1, y1), z, nx_g, ny_g, bx, col, clip_box)
         objects[k] = o
@@ -366,17 +503,48 @@ def main() -> None:
         mod.object = rig
         mod.use_deform_preserve_volume = False
 
-        # Vowel jaw-open vertical articulation compression
-        if k.startswith("mouth_") and len(k.split("_")[-1]) == 1 and k.split("_")[-1] in "aeiou":
-            o.shape_key_add(name="Basis")
-            skey = o.shape_key_add(name="Articulation compression")
-            mid_y = (bx[1] + bx[3]) * 0.5
-            for vi, (x, y) in enumerate(xy):
-                q = rel(x, mid_y + (y - mid_y) * 0.82, z)
-                q.z -= z
-                skey.data[vi].co = q
-            add_driver(skey, "value", "1.0-min(max(v,0.0),1.0)", [("v", "jaw_open")])
+        def morph(label,fn,expr,props,negative=False):
+            if not o.data.shape_keys: o.shape_key_add(name="Basis")
+            sk=o.shape_key_add(name=label); sk.slider_min=-1.0 if negative else 0.0
+            for vi,(x,y) in enumerate(xy):
+                dx,dy=fn(x,y);v=rel(x+dx,y+dy,z)-rel(x,y,z)
+                sk.data[vi].co=o.data.vertices[vi].co+v
+            add_driver(sk,"value",expr,props)
 
+        facial=k=="face_base" or col==c_face
+        if facial:
+            morph("Turning cheek relief",lambda x,y:(facial_depth(x,y),0),"sin(v)",[("v","pose_yaw")],True)
+            morph("Nodding cheek relief",lambda x,y:(0,facial_depth(x,y)),"sin(v)",[("v","pose_pitch")],True)
+            def jaw_field(x,y):
+                vx=(x-mx)/fw;vy=(y-my)/fh
+                influence=math.exp(-((vx/.31)**2)-((vy-.065)/.17)**2)
+                return fw*.014*vx*influence, fh*float(perf.get("jaw_travel_face_fraction",.031))*influence
+            morph("Mandible and cheek release",jaw_field,"v",[("v","jaw_open")])
+        if k=="mouth_closed" and joined_lips:
+            # Morph registered bounds as phonemes blend so the outer lip contour
+            # and oral aperture meet in space before interpolating pigments.
+            for st,part in mouth_art.items():
+                if st=="closed":continue
+                xb,yb,xe,ye=part["bbox"]
+                def lip_frame(x,y):
+                    u=(x-bx[0])/max(1,bx[2]-bx[0]);v=(y-bx[1])/max(1,bx[3]-bx[1])
+                    return xb+u*(xe-xb)-x,yb+v*(ye-yb)-y
+                morph("Articulator "+st,lip_frame,"v",[("v","mix_"+st)])
+        if k.startswith("mouth_") and k[6:] in MOUTH_STATES and k[6:] not in ("closed","smirk"):
+            mid_y=(bx[1]+bx[3])*.5
+            morph("Inner lip aperture",lambda x,y:(0,-(y-mid_y)*.48),"1-v",[("v","jaw_open")])
+        if k.startswith("lid_") and k.endswith("_open") and k.split("_")[1] in profiles:
+            side=k.split("_")[1]
+            def fold(x,y):
+                top,bot,seal=eye_lines(profiles[side],x)
+                # Project the painted ink monotonically onto its own closed-lash
+                # curve. Moving only the upper edge can invert adjacent quads and
+                # produce a fat, jagged shadow just before contact.
+                return 0.,(seal-y)*.95
+            morph("Upper and lower lid contact",fold,"v*.5",[("v","eye_"+side)])
+        if k.startswith("brow_"):
+            side=k.split("_")[1]
+            morph("Orbicularis follow",lambda x,y:(0,.0052*fh),"v*.5",[("v","eye_"+side)])
         # State visibility drivers
         cond = None
         for prefix in ("lid", "brow"):
@@ -385,12 +553,15 @@ def main() -> None:
                 cat = "eye" if prefix == "lid" else "brow"
                 if state in state_tables[cat]:
                     cond = (f"{cat}_{side}", f"abs(v-{state_tables[cat].index(state)})>0.49")
+        if k.startswith("lid_") and k.split("_")[1] in profiles:
+            _,side,state=k.split("_",2)
+            cond=("eye_"+side,{"open":"v>=1.93","closed":"v<1.93","half":"v>=0"}[state])
         if is_pupil or k.startswith("sclera_"):
-            cond = (f"eye_{k[-1]}", "v>1.5")
+            cond = (f"eye_{k[-1]}", "v>=1.92" if k[-1] in profiles else "v>1.5")
         if k.startswith("mouth_"):
             m_st = k.split("_", 1)[1]
             if m_st in state_tables["mouth"]:
-                cond = ("mouth", f"abs(v-{state_tables['mouth'].index(m_st)})>0.49")
+                cond = (("mouth","v>=0") if m_st!="closed" else None) if joined_lips else ("mix_"+m_st,"v<.0001")
         if cond:
             for prop in ("hide_render", "hide_viewport"):
                 add_driver(o, prop, cond[1], [("v", cond[0])])
@@ -439,18 +610,35 @@ def main() -> None:
             chan(rig, 'pose.bones["Head"].rotation_euler', lambda p, i=ax: p["head"][i], ax)
             for seg, fac in (("middle", 0.55), ("tip", 1.15)):
                 for k in hair_roots:
-                    chan(rig, f'pose.bones["{k} / {seg}"].rotation_euler', lambda p, k=k, i=ax, f=fac: p["hair"][k][i] * f, ax)
-        for bname, ay, az in (("Neck", 0.0014, 0.0011), ("Chest", 0.0043, 0.011), ("Shoulders", 0.0052, 0.0028)):
+                    chan(rig, f'pose.bones["{k} / {seg}"].rotation_euler', lambda p, k=k, i=ax, f=fac, seg=seg: (p.get("hair_tip",p["hair"]) if seg=="tip" else p["hair"])[k][i] * f, ax)
+        for bname, ay, az in (("Neck", frame_h*.0014, frame_h*.0010), ("Chest", frame_h*.0044, frame_h*.008), ("Shoulders", frame_h*.0039, frame_h*.0022)):
             chan(rig, f'pose.bones["{bname}"].location', lambda p, a=ay: a * p["breath"], 1)
             chan(rig, f'pose.bones["{bname}"].location', lambda p, a=az: a * p["breath"], 2)
         chan(rig, 'pose.bones["Chest"].scale', lambda p: 1.0 + 0.006 * p["breath"], 0)
+        chan(rig,'pose.bones["Stage"].rotation_euler',lambda p:.035*p["head"][2],2)
+        chan(rig,'pose.bones["Stage"].location',lambda p:frame_h*.009*math.sin(p["head"][1]),0)
+        values=[(base+p["f"],math.tau*p["f"]/max(1,data["frames"])) for base,data in takes for p in data["poses"]]
+        set_anim(rig,'["air_phase"]',values)
+        chan(rig,'["pose_yaw"]',lambda p:p["head"][1])
+        chan(rig,'["pose_pitch"]',lambda p:p["head"][0])
+        # Missing vowel drawings use a related *authored* pose, never disappear.
+        substitutions={"a":("o","e"),"e":("i","a"),"i":("e","a"),"o":("u","a"),"u":("o","e"),"smirk":("closed",)}
+        admitted={st:next((q for q in (st,*substitutions.get(st,()),"closed") if q in mouth_art),st) for st in MOUTH_STATES}
+        for st in MOUTH_STATES:
+            def mixed(p,st=st):
+                weights=p.get("mouth_mix",{p["mouth"]:1.0})
+                return sum(weights.get(k,0.) for k,target in admitted.items() if target==st)
+            chan(rig,f'["mix_{st}"]',mixed)
         for side, sidx in (("L", 0), ("R", 1)):
             for cat in ("eye", "brow"):
-                chan(rig, f'["{cat}_{side}"]', lambda p, sidx=sidx, cat=cat: state_tables[cat].index(p[cat][sidx]), step=True)
+                if cat=="eye" and side in profiles:
+                    chan(rig,f'["eye_{side}"]',lambda p,sidx=sidx:2*p.get("blink",state_tables["eye"].index(p["eye"][sidx])/2))
+                else:
+                    chan(rig, f'["{cat}_{side}"]', lambda p, sidx=sidx, cat=cat: state_tables[cat].index(p[cat][sidx]), step=True)
         chan(rig, '["mouth"]', lambda p: state_tables["mouth"].index(p["mouth"]), step=True)
         chan(rig, '["gaze_x"]', lambda p: p["gaze_px"][0])
         chan(rig, '["gaze_y"]', lambda p: p["gaze_px"][1])
-        chan(rig, '["jaw_open"]', lambda p: p["mouth_open"])
+        chan(rig, '["jaw_open"]', lambda p: p.get("jaw",p["mouth_open"]))
 
         chan(cam_take, "location", lambda p: cam_dist * math.sin(p["orbit"]), 0)
         chan(cam_take, "location", lambda p: cam_dist * math.cos(p["orbit"]), 2)
@@ -499,7 +687,7 @@ def main() -> None:
     readme = bpy.data.texts.new("PUPPET | README")
     readme.write(
         f"{title} — Blender 4.5+ 2.5D Live2D Puppet\n"
-        "Select 'Puppet | performance rig' to adjust eye_L/R, brow_L/R, mouth, jaw_open, gaze_x/y.\n"
+        "Select 'Puppet | performance rig' to adjust eye_L/R (continuous 0..2), brow_L/R, mix_* phonemes, jaw_open and gaze_x/y.\n"
         "03 | REGISTRATION renders exact native-pixel rest alignment.\n"
     )
     bpy.context.preferences.filepaths.save_version = 0

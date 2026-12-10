@@ -64,6 +64,8 @@ class PuppetRigSpec:
     audio_mix_path: str | None = None
     voice_wav_path: str | None = None
     dialogue_text: str | None = None
+    # Art-directed profile in source-relative units. Existing V1 specs remain valid.
+    performance: dict[str, float] = field(default_factory=dict)
     base_dir: Path = field(default_factory=Path.cwd)
 
     def resolve_path(self, rel_or_abs: str | None) -> Path | None:
@@ -101,5 +103,6 @@ class PuppetRigSpec:
             audio_mix_path=raw.get("audio_mix_path"),
             voice_wav_path=raw.get("voice_wav_path"),
             dialogue_text=raw.get("dialogue_text"),
+            performance={str(k): float(v) for k,v in raw.get("performance", {}).items()},
             base_dir=spec_path.parent,
         )

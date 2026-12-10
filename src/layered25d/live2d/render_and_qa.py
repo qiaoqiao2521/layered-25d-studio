@@ -21,6 +21,8 @@ import bpy
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 blend_path, out_dir, frames_json, res_pct = argv[0], Path(argv[1]), json.loads(argv[2]), int(argv[3])
+sequences=json.loads(argv[4])
+from bpy_extras.object_utils import world_to_camera_view
 out_dir.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.open_mainfile(filepath=blend_path)
 s = bpy.data.scenes["01 | DIALOGUE"]
@@ -32,6 +34,33 @@ for tag, fr in frames_json.items():
     s.render.filepath = str(out_dir / f"gate_{tag}.png")
     bpy.ops.render.render(write_still=True)
 
+# Capture consecutive exposures and locate features from the actual evaluated
+# camera/ArtMesh, not hard-coded portrait coordinates. Cache shared frame renders.
+projected={};rendered=set()
+for label,frames in sequences.items():
+    names=(["sclera_L","sclera_R","lid_L_open","lid_R_open"] if label=="blink"
+           else ["mouth_closed","mouth_a","mouth_e"])
+    names=[n for n in names if n in bpy.data.objects]
+    if not names:continue
+    projected[label]={}
+    for f in frames:
+        s.frame_set(f)
+        bpy.context.view_layer.update()
+        W=s.render.resolution_x*res_pct/100;H=s.render.resolution_y*res_pct/100
+        dg=bpy.context.evaluated_depsgraph_get();xs=[];ys=[]
+        for name in names:
+            o=bpy.data.objects[name].evaluated_get(dg)
+            for vert in o.data.vertices:
+                q=world_to_camera_view(s,s.camera,o.matrix_world@vert.co)
+                xs.append(q.x*W);ys.append((1-q.y)*H)
+        if min(xs)>=W or max(xs)<0 or min(ys)>=H or max(ys)<0:continue
+        projected[label][str(f)]=[min(xs),min(ys),max(xs),max(ys)]
+        path=out_dir/f"continuity_{f:04d}.png"
+        if f not in rendered:
+            rendered.add(f)
+            s.render.filepath=str(path)
+            bpy.ops.render.render(write_still=True)
+(out_dir/"continuity_projection.json").write_text(json.dumps(projected))
 reg = bpy.data.scenes["03 | REGISTRATION"]
 bpy.context.window.scene = reg
 reg.frame_set(1)
@@ -63,6 +92,21 @@ def render_live2d_qa(
     motion = json.loads(motion_file.read_text(encoding="utf-8"))
     qa_frames = {k: int(v) + 1 for k, v in motion.get("qa_frames", {"neutral": 0}).items()}
 
+    total=int(motion["frames"])
+    def consecutive(center,count):
+        start=max(1,min(max(1,total-count+1),center-count//2))
+        return list(range(start,min(total+1,start+count)))
+    sequences={}
+    if "closed_eye" in qa_frames:sequences["blink"]=consecutive(qa_frames["closed_eye"],5)
+    if "mouth_a" in qa_frames:
+        # Prefer transitions with both articulation motion and changing vowels.
+        ps=motion["poses"][:total]
+        def score(i):
+            window=ps[i:i+5]
+            return (len(set(p["mouth"] for p in window)-{"closed","smirk"}),max(p["mouth_open"] for p in window)-min(p["mouth_open"] for p in window))
+        start=max(range(max(1,len(ps)-4)),key=score)
+        sequences["vowels"]=list(range(start+1,min(len(ps),start+5)+1))
+
     script_file = qa_dir / "_render_live2d_qa.py"
     script_file.write_text(_RENDER_GATES_PY, encoding="utf-8")
     subprocess.run(
@@ -70,7 +114,7 @@ def render_live2d_qa(
             rt.blender, "-b", "--factory-startup", "--python-exit-code", "81",
             "-P", str(script_file), "--",
             str(Path(blend_path).resolve()), str(qa_dir),
-            json.dumps(qa_frames), str(resolution_percentage),
+            json.dumps(qa_frames), str(resolution_percentage), json.dumps(sequences),
         ],
         check=True,
     )
@@ -97,9 +141,35 @@ def render_live2d_qa(
     board_path = Path(out_board) if out_board else qa_dir / f"{spec.slug}_Visual_Gates.jpg"
     board.save(board_path, quality=93)
 
+    details={}
+    projected=json.loads((qa_dir/"continuity_projection.json").read_text())
+    for name,box_by_frame in projected.items():
+        if not box_by_frame:continue
+        boxes=list(box_by_frame.values())
+        left,top=min(b[0] for b in boxes),min(b[1] for b in boxes)
+        right,bottom=max(b[2] for b in boxes),max(b[3] for b in boxes)
+        width=max(2,right-left)
+        # Include lower cheek and chin on a mouth check, rather than cropping only lip ink.
+        crop=(int(left-width*(.1 if name=="blink" else .9)),
+              int(top-width*(.02 if name=="blink" else .35)),
+              int(right+width*(.1 if name=="blink" else .9)),
+              int(bottom+width*(.02 if name=="blink" else 1.0)))
+        tw=268;th=max(54,min(320,round(tw*(crop[3]-crop[1])/(crop[2]-crop[0]))))
+        strip=Image.new("RGB",(len(box_by_frame)*tw,th+30),"#18141d"); pen=ImageDraw.Draw(strip)
+        for i,fr in enumerate(box_by_frame):
+            with Image.open(qa_dir/f"continuity_{int(fr):04d}.png") as frame:
+                view=frame.crop(crop)
+                ratio=min(tw/view.width,th/view.height)
+                view=view.resize((max(1,round(view.width*ratio)),max(1,round(view.height*ratio))),Image.Resampling.LANCZOS)
+                strip.paste(view,(i*tw+(tw-view.width)//2,(th-view.height)//2))
+            pen.text((i*tw+6,th+5),f"F{int(fr):04d}",fill="#eadbef")
+        dest=qa_dir/("continuity_"+name+".png");strip.save(dest);details[name]=str(dest)
+
     report = {
         "pass": True,
         "qa_frames": qa_frames,
+        "continuity_boards": details,
+        "visual_signoff": "requires_visual_review",
         "registration_png": str(qa_dir / "registration_f001.png"),
         "qa_board": str(board_path),
     }

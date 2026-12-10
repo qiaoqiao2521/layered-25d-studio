@@ -200,6 +200,12 @@ def main() -> None:
         s = mathop(ns, lk, "MULTIPLY_ADD", tex.outputs["Fac"], 0.11)
         s.node.inputs[2].default_value = rough - 0.062
         lk(s, q.inputs["Roughness"])
+        micro = ns.new("ShaderNodeBump")
+        micro.inputs["Strength"].default_value = .19
+        micro.inputs["Distance"].default_value = .0007
+        lk(tex.outputs["Fac"], micro.inputs["Height"])
+        lk(micro.outputs[0], q.inputs["Normal"])
+        q.inputs["Anisotropic"].default_value = .48
         lk(q.outputs[0], out.inputs[0])
         return m
 
@@ -341,6 +347,18 @@ def main() -> None:
         if reflect:
             q = bsdf(name, ns, lk, _colorhex("706070"), 0.73, 0.255, film)
             lk(t.outputs["Color"], q.inputs["Base Color"])
+            if key in ("back", "chrome_front"):
+                h = tex_node(ns, lk, key + "_height")
+                r = tex_node(ns, lk, key + "_roughness")
+                for plate in (h,r):
+                    plate.image.colorspace_settings.name = "Non-Color"
+                bump = ns.new("ShaderNodeBump")
+                bump.inputs["Strength"].default_value = .38
+                bump.inputs["Distance"].default_value = .004
+                lk(h.outputs["Color"], bump.inputs["Height"])
+                lk(bump.outputs[0], q.inputs["Normal"])
+                lk(r.outputs["Color"], q.inputs["Roughness"])
+                q.inputs["Anisotropic"].default_value = .48
             src = mix_sh(ns, lk, src, q.outputs[0], reflect)
         tr = ns.new("ShaderNodeBsdfTransparent").outputs[0]
         w = mathop(ns, lk, "MULTIPLY", t.outputs["Alpha"], opacity)
@@ -382,6 +400,13 @@ def main() -> None:
         vp.co.y += u * t * 0.037
         vp.co.x += (vp.co.x - 0.047) * u * t * 0.014
 
+    for layer, z in (("depth_rear", .072), ("depth_front", .131)):
+        if layer in man.get("depth_layers", []):
+            sheet = make_layer("Registered illustration / " + layer, z, c_art, groups["portrait"],
+                               ink_mat("04 · " + layer, layer), inner_w)
+            gain = (9.45 - z) / (9.45 - por.location.z)
+            sheet.scale = (gain, gain, 1.0)
+
     # Clear front optical window with UV face-guard exclusion
     fx, fy = man["face_protection_center_px"]
     frx, fry = man["face_protection_radii_px"]
@@ -414,6 +439,80 @@ def main() -> None:
 
     front_window = make_layer("Clear front window | face protected", 0.150, c_opt, groups["glazing"], gm, inset_poly(inner_w, 0.014, 0.012, win_center))
     front_window["face_uv_center"] = [round(fx / w_px, 5), round(1.0 - fy / h_px, 5)]
+
+    # Two physical sheets of suspended mica live on opposite sides of the art.
+    # The UV field is pulled along a viscous, lagged version of the recorded tilt.
+    bath_controls = []
+    for near, z, tint in [(False,.085,"c39e9c"), (True,.137,"c6b2d2")]:
+        m, ns, lk, om = make_mat("Oil bath / " + ("surface nacre" if near else "abyss gold"))
+        uv = ns.new("ShaderNodeTexCoord").outputs["UV"]
+        mapping = ns.new("ShaderNodeMapping")
+        mapping.inputs["Scale"].default_value=(1.,1.40,1.)
+        lk(uv,mapping.inputs["Vector"])
+        bath_controls.append((mapping,near))
+        # A slow marble field warps a family of streamlines. Avoid the equally
+        # spaced horizontal ridges of a stock Wave node, particularly over hair.
+        cloud = ns.new("ShaderNodeTexNoise")
+        cloud.inputs["Scale"].default_value = 2.35 if near else 2.85
+        cloud.inputs["Detail"].default_value = 2.1
+        cloud.inputs["Roughness"].default_value = .38
+        cloud.inputs["Distortion"].default_value = .88
+        lk(mapping.outputs["Vector"], cloud.inputs["Vector"])
+        axis = ns.new("ShaderNodeSeparateXYZ")
+        lk(mapping.outputs["Vector"], axis.inputs[0])
+        path = mathop(ns,lk,"MULTIPLY_ADD",axis.outputs["Y"],.24)
+        lk(cloud.outputs["Fac"],path.node.inputs[2])
+        def lamella(freq):
+            band = mathop(ns,lk,"SINE",mathop(ns,lk,"MULTIPLY",path,freq))
+            band = mathop(ns,lk,"MULTIPLY_ADD",band,.5)
+            band.node.inputs[2].default_value=.5
+            return mathop(ns,lk,"POWER",band,2.4)
+        coarse = lamella(54.)
+        fibres = lamella(196.)
+        pattern = mathop(ns,lk,"MULTIPLY_ADD",coarse,.66)
+        lk(mathop(ns,lk,"MULTIPLY",fibres,.19),pattern.node.inputs[2])
+        flakes=ns.new("ShaderNodeTexNoise")
+        flakes.inputs["Scale"].default_value=320
+        flakes.inputs["Detail"].default_value=2
+        lk(mapping.outputs["Vector"],flakes.inputs["Vector"])
+        nacre=ns.new("ShaderNodeValToRGB")
+        rr=nacre.color_ramp
+        for i,hue in enumerate(("463855",tint)):
+            rr.elements[i].color=_colorhex(hue)
+        for stop,hue in ((.38,"765579"),(.72,"b67d93"),(.87,"dfb68b")):
+            rr.elements.new(stop).color=_colorhex(hue)
+        lk(pattern,nacre.inputs[0])
+        pmica=bsdf("Fine mica suspension",ns,lk,_colorhex(tint),.48,.27,270.)
+        lk(nacre.outputs["Color"],pmica.inputs["Base Color"])
+        lk(nacre.outputs["Color"],pmica.inputs["Emission Color"])
+        pmica.inputs["Emission Strength"].default_value=.39
+        micro=ns.new("ShaderNodeBump");micro.inputs["Distance"].default_value=.0016
+        micro.inputs["Strength"].default_value=.19
+        lk(flakes.outputs["Fac"],micro.inputs["Height"]);lk(micro.outputs[0],pmica.inputs["Normal"])
+        direction=ns.new("ShaderNodeSeparateXYZ");lk(uv,direction.inputs[0])
+        settled=ns.new("ShaderNodeMapRange")
+        settled.interpolation_type="SMOOTHERSTEP"
+        settled.inputs["From Min"].default_value=.19
+        settled.inputs["From Max"].default_value=.76
+        settled.inputs["To Min"].default_value=.98
+        settled.inputs["To Max"].default_value=.065
+        lk(direction.outputs["Y"],settled.inputs["Value"])
+        silk=mathop(ns,lk,"MULTIPLY",pattern,cloud.outputs["Fac"])
+        alpha=mathop(ns,lk,"MULTIPLY",silk,settled.outputs["Result"])
+        if near:
+            d=ns.new("ShaderNodeVectorMath");d.operation="SUBTRACT";lk(uv,d.inputs[0])
+            d.inputs[1].default_value=(fx/w_px,1-fy/h_px,0)
+            scal=ns.new("ShaderNodeVectorMath");scal.operation="MULTIPLY";lk(d.outputs[0],scal.inputs[0])
+            scal.inputs[1].default_value=(w_px/frx,h_px/fry,0)
+            lens=ns.new("ShaderNodeVectorMath");lens.operation="LENGTH";lk(scal.outputs[0],lens.inputs[0])
+            mask=ns.new("ShaderNodeMapRange");mask.interpolation_type="SMOOTHERSTEP"
+            mask.inputs["From Min"].default_value=1.;mask.inputs["From Max"].default_value=1.60
+            lk(lens.outputs["Value"],mask.inputs["Value"])
+            alpha=mathop(ns,lk,"MULTIPLY",alpha,mask.outputs["Result"])
+        alpha=mathop(ns,lk,"MULTIPLY",alpha,.55 if near else .92)
+        lk(mix_sh(ns,lk,ns.new("ShaderNodeBsdfTransparent").outputs[0],pmica.outputs[0],alpha),om.inputs[0])
+        make_layer("Suspended mica / " + ("near" if near else "rear"),z,
+                   c_front if near else c_rear,groups["front chamber" if near else "rear chamber"],m,inner_w)
 
     # Edge spectrum rails
     def spectrum_mat(front: bool):
@@ -509,6 +608,17 @@ def main() -> None:
             pt.interpolation = "CONSTANT"
         fc.update()
 
+    # Circular causal filter: the starting frame is already in the orbit's
+    # steady state; frame N+1 receives exactly the first sample. No driver code.
+    for mapping,near in bath_controls:
+        grain=np.array(pdata["pose_deg"], dtype=float)[:-1]
+        taus=np.arange(len(grain))
+        kernel=np.exp(-taus/(fps*(.34 if near else .66)));kernel/=kernel.sum()
+        tilt=sum(weight*np.roll(grain,int(t),axis=0) for t,weight in enumerate(kernel))
+        for axis in range(2):
+            arr=(tilt[:,1-axis]*(.008 if near else .012)).tolist()
+            prop=mapping.inputs["Location"].path_from_id("default_value")
+            set_keys(mapping.id_data,prop,arr+[arr[0]],index=axis,interp="LINEAR")
     # Blink schedule & subtle breath
     blink_centers = [int(f) for f in spec.get("blink_frames_96", [21, 71])] if man.get("has_blink") else []
     states = []

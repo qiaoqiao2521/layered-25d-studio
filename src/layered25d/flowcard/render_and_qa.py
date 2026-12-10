@@ -57,6 +57,9 @@ for tag, fr, cam, hide_opt in shots:
     s.frame_set(fr)
     glass.hide_render = hide_opt
     foil_f.hide_render = hide_opt
+    mica = bpy.data.objects.get("Suspended mica / near")
+    if mica is not None:
+        mica.hide_render = hide_opt
     bpy.context.view_layer.update()
     if tag == "FlowHalf":
         # Lock card tilt identical to frame 1 so diff isolates particle motion only!

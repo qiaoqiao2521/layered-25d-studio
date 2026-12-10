@@ -13,6 +13,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 from ..core.manifest import clean_transparent_rgb, sha256_file, write_json
 from ..core.runtime import detect_runtime
 from .spec import FlowCardSpec
+from .metalwork import emboss
 
 
 def _rgb(hex_color: str, alpha: int = 255) -> tuple[int, int, int, int]:
@@ -221,6 +222,24 @@ def prepare_card_art(spec: FlowCardSpec, out_dir: str | Path) -> dict[str, Any]:
     frx, fry = spec.face_radii_px
     protect = _smoothstep((((xx - fx) / frx) ** 2 + ((yy - fy) / fry) ** 2 - 0.91) / 0.36)
 
+    def registered_card_plate(path, name):
+        source = spec.resolve_path(path)
+        with Image.open(source) as supplied:
+            if supplied.size != size:
+                raise ValueError(f"{name} must match card canvas {size}: got {supplied.size}")
+            return supplied.convert("RGBA")
+
+    height = registered_card_plate(spec.emboss_height, "emboss_height") if spec.emboss_height else None
+    depth_names = []
+    for name in ("depth_rear", "depth_front"):
+        source = spec.resolve_path(getattr(spec, name))
+        if source:
+            with Image.open(source) as layer, Image.open(spec.resolve_path(spec.portrait_open)) as subject:
+                if layer.size != subject.size:
+                    raise ValueError(f"{name} must use the subject's registered source canvas")
+            _fit_portrait_to_card(source, spec, wf).save(art_dir / f"{name}.png")
+            depth_names.append(name)
+
     # 1) Portrait plates (1-state or 3-state blink)
     open_path = spec.resolve_path(spec.portrait_open)
     if not open_path or not open_path.is_file():
@@ -375,6 +394,11 @@ def prepare_card_art(spec: FlowCardSpec, out_dir: str | Path) -> dict[str, Any]:
         x = 906 + i * 10
         p.line([(x, 1691), (x, 1705 + (i % 3) * 3)], _rgb("#ac8b96", 124 + (i % 3) * 23), 1 if i % 5 else 2)
     chrome.alpha_composite(p.done())
+    if spec.custom_border:
+        chrome = registered_card_plate(spec.custom_border,"custom_border")
+    chrome, hz, rg = emboss(chrome, cm, wm, height, seed=spec.particle_seed)
+    hz.save(art_dir / "chrome_front_height.png")
+    rg.save(art_dir / "chrome_front_roughness.png")
     clean_transparent_rgb(apply_mask(chrome, cm)).save(art_dir / "chrome_front.png", compress_level=6)
 
     # 5) Reverse metallic/orbital artwork
@@ -416,10 +440,17 @@ def prepare_card_art(spec: FlowCardSpec, out_dir: str | Path) -> dict[str, Any]:
     p.text((630, 1594), spec.motto_cn, 33, _rgb("#c39997"), face="cn", tracking=3, anchor="mt")
     p.text((629, 1695), f"{spec.edition_tag.upper()}   ·   {spec.archive_label.upper()}", 14, _rgb("#9e818d"), face="mon", tracking=1.8, anchor="mt")
     back.alpha_composite(p.done())
+    if spec.custom_back:
+        back = registered_card_plate(spec.custom_back,"custom_back")
+    back, hz, rg = emboss(back, cm, wm, height, reverse=True, seed=spec.particle_seed)
+    hz.save(art_dir / "back_height.png")
+    rg.save(art_dir / "back_roughness.png")
     clean_transparent_rgb(apply_mask(back, cm)).save(art_dir / "back.png", compress_level=6)
 
     names = ["portrait", "portrait_half", "portrait_closed", "window_back", "foil_back", "foil_front", "chrome_front", "back"]
+    names += depth_names + ["chrome_front_height","chrome_front_roughness","back_height","back_roughness"]
     manifest = {
+        "depth_layers": depth_names,
         "schema": "layered25d.flowcard.look@1",
         "slug": spec.slug,
         "has_blink": spec.has_blink,
@@ -444,7 +475,9 @@ def prepare_card_art(spec: FlowCardSpec, out_dir: str | Path) -> dict[str, Any]:
 
     # Flat preview drafts for rapid visual sanity check
     front_comp = Image.new("RGBA", size)
-    for n in ("window_back", "foil_back", "portrait", "foil_front", "chrome_front"):
+    for n in ("window_back", "foil_back", "depth_rear", "portrait", "depth_front", "foil_front", "chrome_front"):
+        if n not in names:
+            continue
         front_comp.alpha_composite(Image.open(art_dir / f"{n}.png").convert("RGBA"))
     for label, img in (("front", front_comp), ("reverse", back)):
         thumb = img.copy()

@@ -23,7 +23,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;pa
 main{display:grid;grid-template-columns:minmax(0,1fr) 330px;min-height:0}
 .stage-wrap{position:relative;display:grid;place-items:center;padding:12px 18px;overflow:hidden;min-height:0}
 .stage-frame{position:relative;max-width:100%;max-height:calc(100svh - 126px);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 24px 60px #00000088;background:#08090d;cursor:crosshair;touch-action:none}
-canvas#gl{display:block;max-width:100%;max-height:calc(100svh - 130px);width:auto;height:auto}
+canvas.render-surface{display:block;max-width:100%;max-height:calc(100svh - 130px);width:auto;height:auto}
 .hud-pill{position:absolute;left:12px;bottom:12px;display:flex;gap:8px;align-items:center;padding:6px 10px;border-radius:999px;background:#0b0d14cc;border:1px solid var(--line);font:11px var(--mono);color:var(--muted);pointer-events:none}
 .hud-pill b{color:var(--accent)}
 .drop-hint{position:absolute;inset:0;display:none;place-items:center;background:#0b0d14dd;border:2px dashed var(--accent);font-size:15px;color:var(--accent);z-index:5}
@@ -53,8 +53,11 @@ section.card h2{margin:0;font:11px/1.2 var(--mono);color:var(--accent);text-tran
 .swatch{width:24px;height:24px;border-radius:50%;border:2px solid transparent;cursor:pointer}
 .swatch.active{border-color:#fff;transform:scale(1.08)}
 footer{display:flex;justify-content:space-between;align-items:center;padding:8px 22px;border-top:1px solid var(--line);font:11px var(--mono);color:var(--muted);background:#0d0f15}
+@media (min-width:921px){body{height:100svh;min-height:0}aside{min-height:0}}
 @media (max-width:920px){
   main{grid-template-columns:1fr}
+  header{padding:9px 12px}.status-bar span:last-child,.brand .badge{display:none}
+  footer{gap:8px;padding:8px 12px}.row .btn{min-height:36px}
   aside{border-left:none;border-top:1px solid var(--line)}
 }
 </style>
@@ -74,7 +77,8 @@ footer{display:flex;justify-content:space-between;align-items:center;padding:8px
 <main>
   <div id="stage-wrap" class="stage-wrap">
     <div id="stage-frame" class="stage-frame" tabindex="0" aria-label="2.5D 深度与法线交互视口">
-      <canvas id="gl" width="960" height="1280"></canvas>
+      <canvas class="render-surface" id="gl" width="960" height="1280"></canvas>
+      <canvas class="render-surface" id="fallback" style="display:none" aria-label="二维降级预览"></canvas>
       <div class="hud-pill">
         <span>视角 <b id="angle-readout">0.0°, 0.0°</b></span>
         <span>·</span>
@@ -97,7 +101,9 @@ footer{display:flex;justify-content:space-between;align-items:center;padding:8px
       </div>
     </section>
     <section class="card">
-      <h2>2.5D 视差参数 <span>Safe ≤ 6°</span></h2>
+      <h2>2.5D 视差参数 <span>Edge inspection</span></h2>
+      <div class="row"><button class="btn" id="btn-risk" aria-pressed="false">显示遮挡风险 (E)</button></div>
+      <small style="color:var(--muted)">倾斜时，琥珀色标出缺失背面或超出图幅的采样区域，不代表还原了隐藏细节。</small>
       <div class="ctrl"><label for="depth-amt">视差强度</label><output id="depth-amt-v">0.032</output><input id="depth-amt" type="range" min="0" max="0.09" step="0.002" value="0.032"></div>
       <div class="ctrl"><label for="max-angle">最大倾角 (°)</label><output id="max-angle-v">6.0°</output><input id="max-angle" type="range" min="1" max="15" step="0.5" value="6"></div>
       <div class="ctrl"><label for="focus-plane">焦平面深度</label><output id="focus-plane-v">0.55</output><input id="focus-plane" type="range" min="0" max="1" step="0.02" value="0.55"></div>
@@ -112,6 +118,7 @@ footer{display:flex;justify-content:space-between;align-items:center;padding:8px
       <div class="row">
         <button class="btn primary" id="btn-flashlight" type="button" aria-pressed="true">手电筒：开启 (F)</button>
       </div>
+      <div class="row" id="lights"><button class="btn primary" data-light="0" aria-pressed="true">点光</button><button class="btn" data-light="1" aria-pressed="false">平行扫光</button><button class="btn" data-light="2" aria-pressed="false">轮廓光</button></div>
       <div class="ctrl"><label for="light-int">主光强度</label><output id="light-int-v">1.15</output><input id="light-int" type="range" min="0" max="2.5" step="0.05" value="1.15"></div>
       <div class="ctrl"><label for="light-z">光源高度 Z</label><output id="light-z-v">0.48</output><input id="light-z" type="range" min="0.12" max="1.2" step="0.02" value="0.48"></div>
       <div class="ctrl"><label for="spec-amt">高光光泽</label><output id="spec-amt-v">0.38</output><input id="spec-amt" type="range" min="0" max="1.2" step="0.02" value="0.38"></div>
@@ -161,6 +168,7 @@ const state = {
   focusPlane: 0.55,
   invertDepth: false,
   autoSway: false,
+  risk: false, lightMode: 0, dirty: true,
   flashlight: true,
   lightInt: 1.15,
   lightZ: 0.48,
@@ -172,12 +180,13 @@ const state = {
   width: 960, height: 1280,
   ready: false,
   backend: "init",
-  hasCustomNormal: false,
+  hasCustomNormal: false, deferNormals: Boolean(INITIAL.normal),
   clock: 0, lastTs: 0, frames: 0,
 };
 
 const srcCanvases = {
   albedo: document.createElement("canvas"),
+  plate: document.createElement("canvas"),
   depth: document.createElement("canvas"),
   normal: document.createElement("canvas"),
 };
@@ -260,22 +269,110 @@ function synthesizeNormalFromDepthCanvas(strength = 3.2) {
   const dd = dctx.getImageData(0, 0, w, h).data;
   const out = nctx.createImageData(w, h);
   const od = out.data;
-  const at = (x, y) => dd[(Math.max(0, Math.min(h-1, y)) * w + Math.max(0, Math.min(w-1, x))) * 4] / 255;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const dx = (at(x+1, y) - at(x-1, y)) * 0.5;
-      const dy = (at(x, y+1) - at(x, y-1)) * 0.5;
-      let nx = -dx * strength, ny = dy * strength, nz = 1.0;
-      const len = Math.hypot(nx, ny, nz) || 1;
-      nx /= len; ny /= len; nz /= len;
-      const p = (y * w + x) * 4;
-      od[p] = Math.round((nx * 0.5 + 0.5) * 255);
-      od[p+1] = Math.round((ny * 0.5 + 0.5) * 255);
-      od[p+2] = Math.round((nz * 0.5 + 0.5) * 255);
-      od[p+3] = 255;
+  // Match the Python preprocessing contract for images opened after page load:
+  // three area-averaged slopes in units of the short canvas dimension.
+  const count=w*h, src=new Float32Array(count), tmp=new Float32Array(count),
+        sm=new Float32Array(count), sx=new Float32Array(count), sy=new Float32Array(count);
+  for(let i=0;i<count;i++) src[i]=dd[i*4]/255;
+  function box(input,dest,len,lines,step,row,r) {
+    const denom=2*r+1;
+    for(let k=0;k<lines;k++){
+      const b=k*row; let sum=0;
+      for(let j=-r;j<=r;j++) sum+=input[b+Math.min(len-1,Math.max(0,j))*step];
+      for(let j=0;j<len;j++){
+        dest[b+j*step]=sum/denom;
+        sum+=input[b+Math.min(len-1,j+r+1)*step]-input[b+Math.max(0,j-r)*step];
+      }
     }
   }
+  const sq=Float32Array.from(src,v=>v*v), mean=new Float32Array(count),
+        ww=new Float32Array(count), bb=new Float32Array(count);
+  for(const [scale,weight] of [[1,.22],[3,.43],[7,.35]]){
+    const r=Math.max(1,Math.round(scale*Math.min(w,h)/512));
+    const blur=(input,dest)=>{box(input,tmp,w,h,1,w,r);box(tmp,dest,h,w,w,1,r);};
+    blur(src,mean); blur(sq,sm);
+    for(let i=0;i<count;i++){
+      const v=Math.max(0,sm[i]-mean[i]*mean[i]);ww[i]=v/(v+(3/255)**2);
+      bb[i]=(1-ww[i])*mean[i];
+    }
+    blur(ww,sm);blur(bb,mean);
+    for(let i=0;i<count;i++) sm[i]=sm[i]*src[i]+mean[i];
+    const slope=(left,right)=>{
+      const l=1/(1+(left/.05)**4),r=1/(1+(right/.05)**4);
+      return (left*l+right*r)/Math.max(.20,l+r);
+    };
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+      const i=y*w+x;
+      sx[i]-=weight/r*slope(sm[i]-sm[y*w+Math.max(0,x-r)],sm[y*w+Math.min(w-1,x+r)]-sm[i]);
+      sy[i]+=weight/r*slope(sm[i]-sm[Math.max(0,y-r)*w+x],sm[Math.min(h-1,y+r)*w+x]-sm[i]);
+    }
+  }
+  const gain=Math.min(w,h)*strength/12;
+  for(let i=0;i<count;i++){
+    const x=sx[i]*gain, y=sy[i]*gain, len=Math.hypot(x,y), limit=1.8;
+    const k=limit*Math.tanh(len/limit)/Math.max(len,1e-12);
+    const inv=1/Math.hypot(x*k,y*k,1), p=i*4;
+    od[p]=Math.round(127.5*(x*k*inv+1)); od[p+1]=Math.round(127.5*(y*k*inv+1));
+    od[p+2]=Math.round(127.5*(inv+1)); od[p+3]=255;
+  }
   nctx.putImageData(out, 0, 0);
+}
+
+// Low-resolution rear-colour pyramid. The visible image is always sampled at
+// full resolution; this atlas is consulted ONLY where the relief ray detects
+// a missing occluded surface. Validity (coverage) is separate from alpha.
+let stalePlate=true;
+const plateCuts=[.12,.38,.66,.89];
+function buildRearPlate(){
+  const sw=srcCanvases.albedo.width, sh=srcCanvases.albedo.height,
+        scale=Math.min(1,384/Math.max(sw,sh)),w=Math.max(1,Math.round(sw*scale)),
+        h=Math.max(1,Math.round(sh*scale)), cv=srcCanvases.plate;
+  cv.width=2*w;cv.height=2*h;
+  const ctx=cv.getContext("2d",{willReadFrequently:true});
+  function read(c){ctx.clearRect(0,0,w,h);ctx.drawImage(c,0,0,w,h);return ctx.getImageData(0,0,w,h).data;}
+  const color=read(srcCanvases.albedo), depth=read(srcCanvases.depth);
+  for(let slot=0;slot<4;slot++){
+    const root={w,h,p:new Float32Array(w*h*5)}; const levels=[root];
+    for(let i=0;i<w*h;i++){
+      const d=depth[4*i]/255,z=state.invertDepth?1-d:d;
+      if(z>plateCuts[slot])continue;
+      const a=color[4*i+3]/255;
+      for(let c=0;c<3;c++)root.p[5*i+c]=color[4*i+c]*a;
+      root.p[5*i+3]=255*a;root.p[5*i+4]=1;
+    }
+    while(levels.at(-1).w>1 || levels.at(-1).h>1){
+      const prev=levels.at(-1), nw=Math.ceil(prev.w/2),nh=Math.ceil(prev.h/2);
+      const next={w:nw,h:nh,p:new Float32Array(nw*nh*5)};
+      for(let y=0;y<prev.h;y++)for(let x=0;x<prev.w;x++){
+        const a=5*(x+y*prev.w),b=5*((x>>1)+(y>>1)*nw);
+        if(!prev.p[a+4])continue;
+        for(let c=0;c<5;c++) next.p[b+c]+=prev.p[a+c];
+      }
+      levels.push(next);
+    }
+    for(let l=levels.length-1;l>=0;l--){
+      const t=levels[l],coarse=levels[l+1];
+      for(let y=0;y<t.h;y++)for(let x=0;x<t.w;x++){
+        const k=5*(x+y*t.w),valid=t.p[k+4];
+        if(valid){for(let c=0;c<4;c++)t.p[k+c]/=valid; continue;}
+        if(!coarse) continue;
+        const fx=Math.max(0,Math.min(coarse.w-1,(x-.5)/2)), fy=Math.max(0,Math.min(coarse.h-1,(y-.5)/2));
+        const ix=Math.floor(fx),iy=Math.floor(fy),tx=fx-ix,ty=fy-iy;
+        for(let j=0;j<2;j++)for(let i=0;i<2;i++){
+          const a=5*(Math.min(coarse.w-1,ix+i)+Math.min(coarse.h-1,iy+j)*coarse.w);
+          const weight=(i?tx:1-tx)*(j?ty:1-ty);
+          for(let c=0;c<4;c++) t.p[k+c]+=coarse.p[a+c]*weight;
+        }
+      }
+    }
+    const im=ctx.createImageData(w,h);
+    for(let i=0;i<w*h;i++){
+      const a=root.p[5*i+3];im.data[4*i+3]=a;
+      for(let c=0;c<3;c++)im.data[4*i+c]=a>0?255*root.p[5*i+c]/a:0;
+    }
+    ctx.putImageData(im,(slot%2)*w,(slot>>1)*h);
+  }
+  stalePlate=false;
 }
 
 // --- WebGL2 renderer with clean Canvas2D fallback ---
@@ -296,12 +393,15 @@ out vec4 fragColor;
 uniform sampler2D uAlbedo;
 uniform sampler2D uDepth;
 uniform sampler2D uNormal;
+uniform sampler2D uPlate;
 uniform int uMode;
 uniform vec2 uTilt;
 uniform float uDepthAmt;
 uniform float uFocus;
 uniform float uInvert;
 uniform int uFlash;
+uniform int uLightMode;
+uniform int uRisk;
 uniform vec3 uLightPos;
 uniform vec3 uLightCol;
 uniform float uLightInt;
@@ -313,17 +413,83 @@ float sampleDepth(vec2 uv){
   return uInvert > 0.5 ? (1.0 - d) : d;
 }
 
-vec2 parallaxUv(vec2 uv){
-  // Multi-step relief parallax centered around uFocus plane
-  vec2 delta = uTilt * uDepthAmt;
-  vec2 cur = uv;
-  for(int i = 0; i < 6; i++){
-    float d = sampleDepth(cur) - uFocus;
-    cur = uv - delta * d;
+// Frontmost intersection in an image-space height slab. A six-iteration
+// fixed point oscillates between two surfaces at hard silhouette boundaries.
+vec2 projectRay(vec2 uv, float z, vec2 shift){ return uv-shift*(z-uFocus); }
+vec2 parallaxUv(vec2 uv,out float risk,out float hole,out vec3 back){
+  vec2 shift=uTilt*uDepthAmt, size=vec2(textureSize(uDepth,0));
+  float span=length(shift*size);
+  risk=0.0; hole=0.0; back=vec3(0.,0.,-1.);
+  if(span<0.02) return uv;
+  float n=clamp(ceil(span*.65),8.0,32.0);
+  float hi=1.0, lo=1.0;
+  for(int i=1;i<=32;i++){
+    if(float(i)>n) break;
+    lo=1.0-float(i)/n;
+    if(sampleDepth(projectRay(uv,lo,shift))>=lo) break;
+    hi=lo;
   }
-  return clamp(cur, 0.001, 0.999);
+  for(int j=0;j<5;j++){
+    float m=(lo+hi)*.5;
+    if(sampleDepth(projectRay(uv,m,shift))>=m) lo=m; else hi=m;
+  }
+  float hit=(lo+hi)*.5;
+  vec2 q=projectRay(uv,hit,shift);
+  // A crossing on a depth step may be a fictitious sidewall rather than
+  // a front surface. Reuse the far-side edge colour instead of dragging the
+  // foreground into a newly exposed strip. Never invent hidden texture.
+  vec2 px=shift/span;
+  float farZ=sampleDepth(q-1.75*px), nearZ=sampleDepth(q+1.75*px);
+  vec2 farUV=q-1.75*px;
+  if(nearZ-farZ>.025) {
+    // A line sample can hit another subpixel strand. Search a small fan on
+    // the receding side first, then use the colour AND normal of its most
+    // reliable rear sample. This avoids the diagonal ladders seen when a
+    // cutout has antialiased RGB and a quantised depth edge.
+    vec2 tangent=vec2(-px.y*size.y,px.x*size.x)/size;
+    for(int j=0;j<3;j++){
+      float off=float(j-1)*2.0;
+      vec2 probe=q-4.0*px+tangent*off;
+      float z=sampleDepth(probe);
+      if(z<farZ-.003){farZ=z;farUV=probe;}
+    }
+    nearZ=max(nearZ,sampleDepth(q+3.*px));
+    nearZ=max(nearZ,max(sampleDepth(q+2.*px+tangent*2.5),
+                         sampleDepth(q+2.*px-tangent*2.5)));
+  }
+  float jump=nearZ-farZ;
+  float gap=smoothstep(.025,.10,jump)*smoothstep(.008,.035,hit-farZ)
+            *smoothstep(.003,.025,nearZ-hit);
+  // At a silhouette the height map contains no front-facing vertical
+  // sidewall. Test BOTH source surfaces by forward reprojection instead of
+  // accepting a perfectly converged intersection with that imaginary wall.
+  if(jump>.12 && span>1.){
+    float middle=.5*(nearZ+farZ);
+    vec2 nf=projectRay(uv,nearZ,shift), ff=projectRay(uv,farZ,shift);
+    float nz=sampleDepth(nf), fz=sampleDepth(ff);
+    float tol=max(.65/span,.06*jump);
+    // Edge pixels may have partial front coverage (and thus intermediate
+    // imported depth). Their registered albedo already contains the correct
+    // antialiasing: don't discard them as a different sheet of geometry.
+    if(nz>farZ+.10*jump && nz<=nearZ+tol){
+      q=nf;gap=0.;
+    }else if(fz<middle && abs(fz-farZ)<max(tol,.25*jump)){
+      q=ff;gap=0.;
+    }else{gap=1.;q=farUV;}
+  }else if(gap>.32) q=farUV;
+  hole=gap;
+  if(gap>.12){
+    const float bins[4]=float[4](.12,.38,.66,.89);
+    for(int i=0;i<4;i++){
+      if(bins[i]>=farZ-.004 && bins[i]<nearZ-.02){
+        back=vec3(projectRay(uv,farZ,shift),float(i));break;
+      }
+    }
+  }
+  vec2 margin=min(q,1.0-q)*size;
+  risk=max(gap,1.0-smoothstep(-.5,.5,min(margin.x,margin.y)));
+  return clamp(q,0.5/size,1.0-0.5/size);
 }
-
 void main(){
   if(uMode == 1){
     fragColor = texture(uAlbedo, vUv);
@@ -335,7 +501,8 @@ void main(){
     return;
   }
   if(uMode == 3){
-    fragColor = vec4(texture(uNormal, vUv).rgb, 1.0);
+    vec3 n=texture(uNormal,vUv).rgb; if(uInvert>.5)n.xy=1.-n.xy;
+    fragColor=vec4(n,1.0);
     return;
   }
   bool rightSide = (uMode != 4) || (vUv.x >= 0.5);
@@ -347,32 +514,69 @@ void main(){
     fragColor = texture(uAlbedo, vUv);
     return;
   }
-  vec2 pUv = parallaxUv(vUv);
-  vec4 base = texture(uAlbedo, pUv);
+  float risk,hole; vec3 back; vec2 pUv = parallaxUv(vUv,risk,hole,back);
+  vec4 base=texture(uAlbedo,pUv);
+  float filled=0.;
+  if(back.z>=0.){
+    vec2 halfTexel=1./vec2(textureSize(uPlate,0));
+    vec2 atlas=.5*(clamp(back.xy,halfTexel,1.-halfTexel)+vec2(mod(back.z,2.),floor(back.z*.5)));
+    vec4 rear=texture(uPlate,atlas);
+    filled=smoothstep(.12,.72,hole);
+    base=mix(base,rear,filled);
+  }else if(hole>.32){
+    // Reconstruct only the revealed strip, never soften the visible face.
+    // Gather a premultiplied rear-surface neighbourhood. A single edge pixel
+    // repeatedly pulled across a gap creates ladder streaks on fine hair.
+    vec2 texel=1./vec2(textureSize(uDepth,0));
+    float z0=sampleDepth(pUv), w=0.; vec4 sum=vec4(0.);
+    for(int k=0;k<9;k++){
+      vec2 o=vec2(float(k%3-1),float(k/3-1))*texel*2.5;
+      vec2 at=pUv+o; float z=sampleDepth(at);
+      float wt=exp(-abs(z-z0)*65.)/(1.+.5*dot(o/texel,o/texel));
+      vec4 t=texture(uAlbedo,at); sum+=wt*vec4(t.rgb*t.a,t.a); w+=wt;
+    }
+    base=vec4(sum.rgb/max(sum.a,.0001),sum.a/w);
+  }
+  if(uRisk!=0 && risk>.01){
+    vec3 amber=vec3(1.0,.50,.075);
+    fragColor=vec4(mix(base.rgb,amber,risk*.84),max(base.a,risk)); return;
+  }
   if(uFlash == 0){
     fragColor = base;
     return;
   }
   vec3 N = normalize(texture(uNormal, pUv).rgb * 2.0 - 1.0);
+  N=normalize(mix(N,vec3(0.,0.,1.),filled));
+  if(uInvert>.5) N.xy *= -1.0;
   float h = sampleDepth(pUv) * 0.25;
   vec3 P = vec3(pUv.x, 1.0 - pUv.y, h);
   vec3 Lvec = vec3(uLightPos.x, 1.0 - uLightPos.y, uLightPos.z) - P;
   float dist = length(Lvec);
   vec3 L = Lvec / max(dist, 1e-4);
   vec3 V = normalize(vec3(uTilt * 0.5, 1.0));
+  if(uLightMode==1) L=normalize(vec3((uLightPos.x-.5)*2.4,(.5-uLightPos.y)*2.,.48));
+  if(uLightMode==2) L=normalize(vec3((uLightPos.x-.5)*2.,(.5-uLightPos.y)*2.,-.35));
   vec3 H = normalize(L + V);
   float atten = 1.0 / (1.0 + 1.35 * dist * dist);
   float ndl = max(dot(N, L), 0.0);
   float spec = pow(max(dot(N, H), 0.0), 34.0) * uSpec;
   float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.14;
-  vec3 lit = base.rgb * (uAmbient + uLightCol * uLightInt * atten * ndl)
-           + uLightCol * (spec * uLightInt * atten + rim * atten);
+  // Soft photographic shoulder keeps white linework readable under the lamp.
+  float field=uLightMode==0?atten:1.0;
+  float power=field*uLightInt;
+  vec3 lit=base.rgb*(uAmbient+uLightCol*power*ndl*.65)+uLightCol*power*(spec*.20+rim);
+  if(uLightMode==2){
+    float edge=(1.0-clamp(dot(N,V),0.,1.));
+    lit=base.rgb*(uAmbient*.8+.2)+uLightCol*power*(pow(edge,1.5)*.34+ndl*.14);
+  }
+  vec3 hot=max(lit-.82,0.);
+  lit=min(lit,vec3(.82))+.18*(1.-exp(-hot/.18));
   fragColor = vec4(lit, base.a);
 }`;
 
 function initWebGL() {
   gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true, premultipliedAlpha: false });
-  if (!gl) { state.backend = "canvas2d"; backendLabel.textContent = "CANVAS2D"; return; }
+  if (!gl) { useFallback(); return; }
   const compile = (type, src) => {
     const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
     if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
@@ -389,10 +593,10 @@ function initWebGL() {
   const loc = gl.getAttribLocation(prog, "aPos");
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-  for (const name of ["uAlbedo","uDepth","uNormal","uMode","uTilt","uDepthAmt","uFocus","uInvert","uFlash","uLightPos","uLightCol","uLightInt","uSpec","uAmbient"]) {
+  for (const name of ["uAlbedo","uDepth","uNormal","uPlate","uMode","uTilt","uDepthAmt","uFocus","uInvert","uFlash","uLightPos","uLightCol","uLightInt","uSpec","uAmbient","uLightMode","uRisk"]) {
     uniforms[name] = gl.getUniformLocation(prog, name);
   }
-  for (const key of ["albedo", "depth", "normal"]) {
+  for (const key of ["albedo", "depth", "normal","plate"]) {
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -401,18 +605,38 @@ function initWebGL() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     textures[key] = t;
   }
+  canvas.style.display="block"; fallback.style.display="none";
+  document.querySelectorAll("#btn-risk,#lights button").forEach(b=>b.disabled=false);
   state.backend = "webgl2";
   backendLabel.textContent = "WEBGL2";
 }
 
+const fallback=document.getElementById("fallback");
+function useFallback(){
+  gl=null; state.backend="canvas2d"; backendLabel.textContent="CANVAS2D · 二维参考";
+  canvas.style.display="none"; fallback.style.display="block";
+  document.querySelectorAll("#btn-risk,#lights button").forEach(b=>b.disabled=true);
+  state.dirty=true;
+}
+canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();useFallback();});
+canvas.addEventListener("webglcontextrestored",()=>{
+  try{initWebGL();uploadTextures();}catch{useFallback();}
+});
+
 function uploadTextures() {
   const w = srcCanvases.albedo.width, h = srcCanvases.albedo.height;
   state.width = w; state.height = h;
-  canvas.width = w; canvas.height = h;
+  // Render no more visible pixels than can reach the display. Keep source
+  // textures and source-space displacement in their native resolution.
+  const cap=Math.min(1,Math.min(window.devicePixelRatio||1,2)*Math.min(innerHeight/h,innerWidth/w));
+  canvas.width=fallback.width=Math.max(1,Math.round(w*cap));
+  canvas.height=fallback.height=Math.max(1,Math.round(h*cap));
+  state.dirty=true;
   dimLabel.textContent = `${w}×${h}`;
   if (!gl) return;
-  gl.viewport(0, 0, w, h);
-  for (const [idx, key] of ["albedo", "depth", "normal"].entries()) {
+  if(stalePlate && !state.deferNormals)buildRearPlate();
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  for (const [idx, key] of ["albedo", "depth", "normal","plate"].entries()) {
     gl.activeTexture(gl.TEXTURE0 + idx);
     gl.bindTexture(gl.TEXTURE_2D, textures[key]);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvases[key]);
@@ -425,7 +649,10 @@ function renderFrame() {
     gl.uniform1i(uniforms.uAlbedo, 0);
     gl.uniform1i(uniforms.uDepth, 1);
     gl.uniform1i(uniforms.uNormal, 2);
+    gl.uniform1i(uniforms.uPlate,3);
     gl.uniform1i(uniforms.uMode, state.mode);
+    gl.uniform1i(uniforms.uLightMode,state.lightMode);
+    gl.uniform1i(uniforms.uRisk,state.risk?1:0);
     gl.uniform2f(uniforms.uTilt, state.yaw / 6.0, state.pitch / 6.0);
     gl.uniform1f(uniforms.uDepthAmt, state.depthAmt);
     gl.uniform1f(uniforms.uFocus, state.focusPlane);
@@ -438,21 +665,18 @@ function renderFrame() {
     gl.uniform1f(uniforms.uAmbient, state.ambientAmt);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   } else {
-    const ctx = canvas.getContext("2d");
-    const src = state.mode === 2 ? srcCanvases.depth : (state.mode === 3 ? srcCanvases.normal : srcCanvases.albedo);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const ox = state.mode === 0 ? -state.yaw * 2.5 : 0;
-    const oy = state.mode === 0 ? -state.pitch * 2.5 : 0;
-    ctx.drawImage(src, ox, oy);
-    if (state.flashlight && (state.mode === 0 || state.mode === 4)) {
-      const gx = state.lightX * canvas.width, gy = state.lightY * canvas.height;
-      const rg = ctx.createRadialGradient(gx, gy, 10, gx, gy, canvas.width * 0.55);
-      rg.addColorStop(0, `rgba(255,245,232,${Math.min(0.45, state.lightInt * 0.25)})`);
-      rg.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.globalCompositeOperation = "screen";
-      ctx.fillStyle = rg; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.globalCompositeOperation = "source-over";
+    const ctx=fallback.getContext("2d"), w=fallback.width, h=fallback.height;
+    const src=state.mode===2?srcCanvases.depth:(state.mode===3?srcCanvases.normal:srcCanvases.albedo);
+    ctx.clearRect(0,0,w,h); ctx.drawImage(src,0,0,w,h);
+    if(state.flashlight && (state.mode===0 || state.mode===4)){
+      ctx.save(); if(state.mode===4){ctx.beginPath();ctx.rect(w/2,0,w/2,h);ctx.clip();}
+      const gx=state.lightX*w,gy=state.lightY*h;
+      const grad=ctx.createRadialGradient(gx,gy,0,gx,gy,Math.max(1,w*.55));
+      grad.addColorStop(0,"rgba(255,245,232,"+Math.min(.3,state.lightInt*.18)+")");
+      grad.addColorStop(1,"rgba(0,0,0,0)");ctx.globalCompositeOperation="screen";
+      ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);ctx.restore();
     }
+    if(state.mode===4){ctx.fillStyle="#d9a679";ctx.fillRect(Math.floor(w/2),0,1,h);}
   }
   angleReadout.textContent = `${state.yaw.toFixed(1)}°, ${state.pitch.toFixed(1)}°`;
   lightReadout.textContent = state.flashlight ? "ON" : "OFF";
@@ -469,7 +693,9 @@ function tick(ts) {
   const k = 1 - Math.exp(-10 * dt);
   state.yaw += (state.targetYaw - state.yaw) * k;
   state.pitch += (state.targetPitch - state.pitch) * k;
-  renderFrame();
+  if (state.dirty || state.autoSway || Math.abs(state.targetYaw-state.yaw)+Math.abs(state.targetPitch-state.pitch)>.0005){
+    renderFrame(); state.dirty=false;
+  }
   requestAnimationFrame(tick);
 }
 
@@ -484,6 +710,7 @@ function loadImgFromSrc(src) {
 
 async function applySlot(slot, src, labelText) {
   const img = await loadImgFromSrc(src);
+  if(slot!=="normal")stalePlate=true;
   if (slot === "albedo") {
     srcCanvases.albedo.width = img.naturalWidth;
     srcCanvases.albedo.height = img.naturalHeight;
@@ -495,12 +722,12 @@ async function applySlot(slot, src, labelText) {
       tmp.getContext("2d").drawImage(srcCanvases.depth, 0, 0, tmp.width, tmp.height);
       srcCanvases.depth.width = tmp.width; srcCanvases.depth.height = tmp.height;
       srcCanvases.depth.getContext("2d").drawImage(tmp, 0, 0);
-      if (!state.hasCustomNormal) synthesizeNormalFromDepthCanvas();
+      if (!state.hasCustomNormal && !state.deferNormals) synthesizeNormalFromDepthCanvas();
     }
   } else if (slot === "depth") {
     const rainbow = normalizeDepthCanvas(img);
     document.getElementById("slot-depth-info").textContent = `${labelText}${rainbow ? " · 彩虹已解码" : " · 灰度"}`;
-    if (!state.hasCustomNormal) synthesizeNormalFromDepthCanvas();
+    if (!state.hasCustomNormal && !state.deferNormals) synthesizeNormalFromDepthCanvas();
   } else if (slot === "normal") {
     const w = srcCanvases.albedo.width || img.naturalWidth;
     const h = srcCanvases.albedo.height || img.naturalHeight;
@@ -513,18 +740,32 @@ async function applySlot(slot, src, labelText) {
 }
 
 function setMode(m) {
-  state.mode = Math.max(0, Math.min(4, m));
+  state.dirty=true; state.mode = Math.max(0, Math.min(4, m));
   document.querySelectorAll("#mode-buttons button").forEach(b => b.classList.toggle("active", Number(b.dataset.mode) === state.mode));
 }
 
 function toggleFlashlight() {
-  state.flashlight = !state.flashlight;
+  state.dirty=true; state.flashlight = !state.flashlight;
   const btn = document.getElementById("btn-flashlight");
   btn.setAttribute("aria-pressed", String(state.flashlight));
   btn.classList.toggle("primary", state.flashlight);
   btn.textContent = state.flashlight ? "手电筒：开启 (F)" : "手电筒：关闭 (F)";
 }
 
+// No work for a settled frame; refresh when an operator touches controls.
+document.addEventListener("input",()=>state.dirty=true);
+document.addEventListener("click",()=>state.dirty=true);
+window.addEventListener("resize",()=>{if(state.ready) uploadTextures();});
+document.getElementById("btn-risk").addEventListener("click",e=>{
+  state.risk=!state.risk;e.currentTarget.setAttribute("aria-pressed",String(state.risk));
+  e.currentTarget.classList.toggle("primary",state.risk);
+});
+document.querySelectorAll("#lights button").forEach(b=>b.addEventListener("click",()=>{
+  state.lightMode=Number(b.dataset.light);
+  document.querySelectorAll("#lights button").forEach(c=>{
+    c.classList.toggle("primary",c===b);c.setAttribute("aria-pressed",String(c===b));
+  });
+}));
 // Bind controls
 document.querySelectorAll("#mode-buttons button").forEach(btn => btn.addEventListener("click", () => setMode(Number(btn.dataset.mode))));
 const bindRange = (id, key, fmt) => {
@@ -541,7 +782,7 @@ bindRange("ambient-amt", "ambientAmt", v => v.toFixed(2));
 
 document.getElementById("btn-flashlight").addEventListener("click", toggleFlashlight);
 document.getElementById("btn-invert-depth").addEventListener("click", e => {
-  state.invertDepth = !state.invertDepth;
+  state.invertDepth = !state.invertDepth;stalePlate=true;uploadTextures();
   e.currentTarget.classList.toggle("primary", state.invertDepth);
 });
 document.getElementById("btn-auto-sway").addEventListener("click", e => {
@@ -584,7 +825,7 @@ frameEl.addEventListener("pointermove", e => {
   const r = frameEl.getBoundingClientRect();
   const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
   const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-  state.lightX = nx; state.lightY = ny;
+  state.dirty=true; state.lightX = nx; state.lightY = ny;
   if (!state.autoSway) {
     state.targetYaw = (nx - 0.5) * 2 * state.maxAngle;
     state.targetPitch = (ny - 0.5) * 2 * state.maxAngle;
@@ -598,6 +839,7 @@ document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (k >= "1" && k <= "5") setMode(Number(k) - 1);
+  else if (k === "e") document.getElementById("btn-risk").click();
   else if (k === "f") toggleFlashlight();
   else if (k === "r") document.getElementById("btn-reset").click();
 });
@@ -608,7 +850,7 @@ Object.defineProperty(window, "DepthNormalInspector", {
     backend: state.backend,
     mode: state.mode,
     modeName: MODE_NAMES[state.mode],
-    flashlight: state.flashlight,
+    flashlight: state.flashlight, lightMode:state.lightMode, risk:state.risk,
     yaw: state.yaw,
     pitch: state.pitch,
     width: state.width,
@@ -620,13 +862,16 @@ Object.defineProperty(window, "DepthNormalInspector", {
 });
 
 (async () => {
-  initWebGL();
+  try { initWebGL(); } catch { useFallback(); }
   makeFallbackArt();
   if (INITIAL.albedo) await applySlot("albedo", INITIAL.albedo, INITIAL.albedoName || "albedo");
   if (INITIAL.depth) await applySlot("depth", INITIAL.depth, INITIAL.depthName || "depth");
-  if (INITIAL.normal) await applySlot("normal", INITIAL.normal, INITIAL.normalName || "normal");
+  if (INITIAL.normal) {
+    await applySlot("normal",INITIAL.normal,INITIAL.normalName||"normal");
+    if(INITIAL.autoNormal){state.hasCustomNormal=false;document.getElementById("slot-normal-info").textContent="由深度多尺度推导";}
+  }
   else uploadTextures();
-  state.ready = true;
+  state.deferNormals=false; uploadTextures(); state.ready = true;
   requestAnimationFrame(tick);
 })();
 })();
