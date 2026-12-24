@@ -15,3 +15,6 @@ node_modules/
 *.psd
 .DS_Store
 .env
+
+# Small recorded demo, intentionally versioned for the README.
+!examples/moon-gate/demo.mp4

@@ -2,6 +2,18 @@
 
 面向分层插画的 **2.5D 制作工具与方法库**。从同一张立绘出发，可以检查深度与光照、制作实体收藏卡、绑定可编辑角色，或按参考视频制作短片。肢体大动作、多层摄影和实时角色共用画布坐标与图层遮挡的约定。
 
+## 30 秒看见实际效果
+
+**Moon Gate · 月门**：用本仓库的离线验货台，将同一份原创几何图稿与深度图变成可交互的 2.5D 画面。前后景产生相对位移，法线参与实时扫光，原图与合成可同屏核对。
+
+[![Moon Gate：实际 WebGL2 视差与光照演示](examples/moon-gate/demo.gif)](examples/moon-gate/demo.mp4)
+
+- **[播放 30 秒实录（MP4）](examples/moon-gate/demo.mp4)**：原生浏览器界面，依次展示原图、视差扫光、深度图、法线图和分屏比较；无后期特效。
+- **[下载离线交互样例（HTML）](examples/moon-gate/inspector.html)**：打开文件页后选择 Download raw file，保存并用浏览器打开。预装图层，不需要安装本仓库、上传素材或联网。移动鼠标扫光，按 1–5 切换检查视图。
+- [复现步骤、原始图层与验证回执](examples/moon-gate/README.md) · [反馈问题及商业合作／授权咨询](https://github.com/qiaoqiao2521/layered-25d-studio/issues)
+
+该样例为原创几何测试图稿和 `l25d preview` 实际 WebGL2 输出，不是实拍、客户成片或 Blender 角色动画。实体流麻卡与 Live2D 人偶的独立入口见下表。
+
 ## 按制作目标进入
 
 | 想做什么 | 当前可用内容 | 入口 |
@@ -68,5 +80,5 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 ## 开源协议与商业许可
 
 - 本项目源码以 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 开源发布：允许个人与商业使用，但任何修改后的分发或通过网络向第三方提供服务（包括 SaaS / 在线生成平台）均须按 AGPL-3.0 开源对应完整源代码并保留版权声明。
-- 如需在闭源商业软件、私有云服务或商业定制交付中免除 AGPL-3.0 开源义务，请联系版权方获取单独的商业授权许可。
+- 如需在闭源商业软件、私有云服务或商业定制交付中免除 AGPL-3.0 开源义务，请联系版权方获取单独的商业授权许可（[公开咨询入口](https://github.com/qiaoqiao2521/layered-25d-studio/issues)，请勿提交客户私有素材或凭据）。
 - **生成产物与第三方字体边界**：用户使用本工具处理自有原画生成的图像、视频与工程文件，其美术版权归属原作者；若离线流麻卡 HTML 启用了系统字体子集内嵌（如 Noto 字体），所嵌字体子集遵循对应字体原始许可（如 SIL OFL 1.1）。

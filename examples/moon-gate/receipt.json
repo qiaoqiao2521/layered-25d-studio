@@ -1,0 +1,73 @@
+{
+  "pass": true,
+  "external_requests": 0,
+  "console_errors": 0,
+  "states": [
+    {
+      "label": "01-albedo",
+      "backend": "webgl2",
+      "width": 768,
+      "height": 576,
+      "mode": "ALBEDO",
+      "yaw": 0,
+      "pitch": 0,
+      "flashlight": true,
+      "frames": 18
+    },
+    {
+      "label": "02-composite",
+      "backend": "webgl2",
+      "width": 768,
+      "height": 576,
+      "mode": "FINAL",
+      "yaw": 2.920822101705419,
+      "pitch": -2.6429572510965063,
+      "flashlight": true,
+      "frames": 47
+    },
+    {
+      "label": "03-depth",
+      "backend": "webgl2",
+      "width": 768,
+      "height": 576,
+      "mode": "DEPTH",
+      "yaw": -2.4761728024975653,
+      "pitch": 1.5271600578576794,
+      "flashlight": true,
+      "frames": 81
+    },
+    {
+      "label": "04-normal",
+      "backend": "webgl2",
+      "width": 768,
+      "height": 576,
+      "mode": "NORMAL",
+      "yaw": -3.960000095027276,
+      "pitch": 2.3999994930792696,
+      "flashlight": true,
+      "frames": 108
+    },
+    {
+      "label": "05-split",
+      "backend": "webgl2",
+      "width": 768,
+      "height": 576,
+      "mode": "SPLIT",
+      "yaw": -3.9600000951197236,
+      "pitch": 2.3999994931336506,
+      "flashlight": true,
+      "frames": 168
+    },
+    {
+      "label": "06-light-off",
+      "backend": "webgl2",
+      "width": 768,
+      "height": 576,
+      "mode": "FINAL",
+      "yaw": -3.9600000951197236,
+      "pitch": 2.3999994931336506,
+      "flashlight": false,
+      "frames": 223
+    }
+  ]
+}
