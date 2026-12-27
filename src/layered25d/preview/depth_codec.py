@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter, uniform_filter
+from scipy.ndimage import gaussian_filter, maximum_filter, minimum_filter, uniform_filter
 
 
 def _rgb_to_hsv_np(rgb_u8: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -101,7 +101,7 @@ def derive_normal_from_depth(
     h = np.asarray(depth_gray.convert("L"), dtype=np.float32) / 255.0
     short = min(h.shape)
     dx, dy = np.zeros_like(h), np.zeros_like(h)
-    for factor, weight in ((1, 0.22), (3, 0.43), (7, 0.35)):
+    for factor, weight in ((1, 0.10), (3, 0.32), (7, 0.58)):
         r = max(1, int(np.floor(short / 512 * max(0.0, smooth_sigma) / 0.8 * factor + .5)))
         def box(a):
             return uniform_filter(a, size=2*r+1, mode="nearest")
@@ -121,13 +121,23 @@ def derive_normal_from_depth(
             wr = 1.0/(1.0 + (np.abs(right)/0.05)**4)
             g = (left*wl + right*wr) / np.maximum(0.20, wl+wr)
             total += sign * weight/r * g
+    # Fractional cutout coverage is neither a sloping foreground nor a
+    # sloping background. Detect an unresolved local depth step independently
+    # of the derivative filter, then fade to a neutral normal at its rim.
+    # This does not change the depth, opacity or position of fine strands.
+    edge_r = max(1, int(np.floor(short / 384 + .5)))
+    footprint = 2 * edge_r + 1
+    local_span = (maximum_filter(h, size=footprint, mode="nearest")
+                  - minimum_filter(h, size=footprint, mode="nearest"))
+    step = np.clip((local_span - 0.055) / (0.22 - 0.055), 0, 1)
+    trust = 1.0 - step*step*(3.0 - 2.0*step)
     gain = short * strength / 12.0
     dx *= gain
     dy *= gain
     slope = np.hypot(dx, dy)
     limit = 1.8
     k = np.tanh(slope / limit) * limit / np.maximum(slope, 1e-12)
-    nx, ny = dx*k, dy*k
+    nx, ny = trust*dx*k, trust*dy*k
     length = np.sqrt(1.0 + nx*nx + ny*ny)
     v = np.stack((nx, ny, np.ones_like(h)), axis=-1) / length[..., None]
     return Image.fromarray(np.rint((v * 0.5 + 0.5) * 255).astype(np.uint8), "RGB")

@@ -314,7 +314,7 @@ def prepare_card_art(spec: FlowCardSpec, out_dir: str | Path) -> dict[str, Any]:
             ((1137, 1068), (1004, 861), (1199, 617), (1004, 349)),
         ]
         for j, (p0, p1, p2, p3) in enumerate(ribbons):
-            for i in range(9 if front else 17):
+            for i in range(0 if front else 6):
                 dx = i * (9.1 if front else 7.4)
                 dy = i * (5.2 if front else 4.2)
                 q = _curve(
@@ -323,20 +323,20 @@ def prepare_card_art(spec: FlowCardSpec, out_dir: str | Path) -> dict[str, Any]:
                     (p2[0] + dx * 0.54, p2[1] - dy),
                     (p3[0] + dx * 0.24, p3[1] - dy),
                 )
-                al = (27 if front else 35) + round((29 if front else 25) * math.sin(i * 0.67) ** 2)
+                al = 14 + round(14 * math.sin(i * 0.67) ** 2)
                 pt.line(q, _rgb(palette[(i + j * 3) % len(palette)], al), 2.3 if i % 5 == 0 else 1.2)
         rnd = random.Random(642 if front else 190)
-        for i in range(136 if front else 264):
+        for i in range(63 if front else 240):
             x = rnd.uniform(111, 1149)
             y = rnd.uniform(214, 1383)
             if front and ((x - fx) / (frx * 0.96)) ** 2 + ((y - fy) / (fry * 0.96)) ** 2 < 1.0:
                 continue
             shade = palette[i % len(palette)]
-            a = rnd.randrange(26, 85) if front else rnd.randrange(28, 111)
+            a = rnd.randrange(14, 49) if front else rnd.randrange(20, 91)
             r = rnd.random()
             rx, ry = 0.65 + 1.8 * r, 0.68 + 1.5 * r
-            if i % 23 == 0:
-                pt.star(x, y, rnd.uniform(3, 10), rnd.uniform(6, 17), _rgb(shade, a))
+            if i % 47 == 0:
+                pt.star(x, y, rnd.uniform(3, 5), rnd.uniform(6, 11), _rgb(shade, a))
             elif i % 4:
                 pt.ellipse((x - rx, y - ry, x + rx, y + ry), fill=_rgb(shade, a))
             else:
@@ -352,29 +352,28 @@ def prepare_card_art(spec: FlowCardSpec, out_dir: str | Path) -> dict[str, Any]:
     # 4) Machined front chrome bezel & engraving
     rim = (np.asarray(cm, dtype=np.float32) / 255.0) * (1.0 - wf)
     col = backdrop(
-        [20, 19, 24],
+        [14, 17, 22],
         [
-            (oval(530, 81, 720, 118), (18, 11, 13)),
-            (oval(400, 1500, 667, 97), (17, 12, 14)),
-            (oval(991, 1639, 244, 162), (13, 4, 3)),
+            (oval(530, 81, 720, 118), (11, 14, 19)),
+            (oval(400, 1500, 667, 97), (8, 11, 15)),
+            (oval(991, 1639, 244, 162), (5, 5, 8)),
             (oval(628, 1190, 658, 800), (4, 4, 6)),
         ],
     )
-    col += (np.sin(yy * 0.83) * 0.49 + np.sin(yy * 1.91) * 0.27)[..., None]
     chrome = _rgba_img(col, rim * 255.0)
     p = _HiResPainter(w, h, ss)
     paths = [
         [(53, 24), (1178, 24), (1235, 80), (1235, 1694), (1195, 1735), (63, 1735), (25, 1699), (25, 73), (73, 25)],
         [(65, 39), (1173, 39), (1220, 85), (1220, 1693), (1188, 1722), (70, 1722), (39, 1691), (39, 86), (83, 39)],
     ]
-    p.line(paths[0], _rgb(accent_primary, 215), 2.4)
-    p.line(paths[1], _rgb("#5a3e4b", 175), 1.3)
+    p.line(paths[0], _rgb("#a0a8b3", 167), 2.0)
+    p.line(paths[1], _rgb("#141921", 194), 1.3)
     for x in (56, 1204):
         for i in range(10):
             y = 363 + i * 81
             p.line([(x - 6, y), (x + 6 + (8 if i % 4 == 0 else 0), y)], _rgb("#a57d81", 128 if i % 4 == 0 else 70), 1.5)
     win_closed = [tuple(pt) for pt in spec.window_px] + [tuple(spec.window_px[0])]
-    p.line(win_closed, _rgb("#bc9098", 233), 2.5)
+    p.line(win_closed, _rgb("#a2b0c5", 192), 2.2)
     p.star(119, 81, 27, 40, _rgb(accent_secondary, 233))
     p.diamond(119, 81, 40, 50, None, _rgb("#a77383", 171), 1.7)
     p.text((184, 56), spec.series.upper(), 33, _rgb("#e5c8af"), tracking=8)
@@ -403,32 +402,32 @@ def prepare_card_art(spec: FlowCardSpec, out_dir: str | Path) -> dict[str, Any]:
 
     # 5) Reverse metallic/orbital artwork
     col = backdrop(
-        [18, 16, 24],
+        [15, 17, 22],
         [
-            (oval(675, 788, 482, 620, 1.15), (32, 10, 21)),
-            (oval(185, 298, 1130, 260), (10, 7, 11)),
-            (oval(1082, 1507, 404, 511), (14, 2, 7)),
-            (oval(636, 792, 565, 580), (10, 3, 11)),
+            (oval(675, 788, 482, 620, 1.15), (6, 8, 19)),
+            (oval(185, 298, 1130, 260), (6, 9, 12)),
+            (oval(1082, 1507, 404, 511), (7, 6, 12)),
+            (oval(636, 792, 565, 580), (5, 8, 11)),
         ],
     )
-    col += (np.sin(yy * 1.43) * 0.35)[..., None]
     back = _rgba_img(col, np.asarray(cm, dtype=np.float32))
     p = _HiResPainter(w, h, ss)
-    p.line(paths[0], _rgb(accent_primary, 186), 2.0)
-    p.line(paths[1], _rgb("#624753", 186), 1.5)
-    p.line(win_closed, _rgb("#513847", 186), 1.6)
-    cx, cy = 630, 775
-    for rv in range(130, 432, 28):
-        q = (cx - rv, cy - rv, cx + rv, cy + rv)
-        p.arc(q, 0, 360, _rgb("#a46371", 82 if rv in (158, 214, 298, 382) else 42), 1.2)
-        p.arc(q, 217 + (rv % 11) * 2, 264 + (rv % 11) * 2, _rgb("#ddb297", 102), 2.1)
-    for j in range(72):
-        ang = j * math.pi / 36.0
-        ca, sa = math.cos(ang), math.sin(ang)
-        r_in = 408 - (j % 6 == 0) * 15
-        p.line([(cx + r_in * ca, cy + r_in * sa), (cx + 427 * ca, cy + 427 * sa)], _rgb("#cfaa90", 141 if j % 6 == 0 else 59), 1.8 if j % 6 == 0 else 1.0)
-    for rx, ry, j in ((348, 441, 0), (282, 382, 1), (246, 315, 2), (171, 205, 3)):
-        p.diamond(cx, cy, rx, ry, None, _rgb("#8f5363", 169 - j * 19), 2.2 if j == 0 else 1.2)
+    p.line(paths[0], _rgb("#a0a8b3", 154), 1.8)
+    p.line(paths[1], _rgb("#171e2b", 150), 1.2)
+    cx, cy = round(w*.5), round(h*.443)
+    rad = round(w*.322)
+    q = (cx-rad,cy-rad,cx+rad,cy+rad)
+    p.arc(q,0,360,_rgb("#8996ab",81),1.8)
+    for start in (25,115,205,295):
+        p.arc(q,start,start+18,_rgb("#b6bed4",138),3.2)
+    for j in range(24):
+        a = j*math.tau/24
+        ca,sa = math.cos(a),math.sin(a)
+        r_in = rad+(6 if j % 6 else 2)
+        r_out = rad+12+(8 if j % 6 == 0 else 0)
+        p.line([(cx+r_in*ca,cy+r_in*sa),(cx+r_out*ca,cy+r_out*sa)],_rgb("#adbad4",93),1.8)
+    p.diamond(cx, cy, 162, 219, None, _rgb("#8996ad", 140), 2.1)
+    p.diamond(cx, cy, 139, 187, None, _rgb("#6f7a99", 68), 1.4)
     p.star(cx, cy, 42, 76, _rgb(accent_secondary, 225))
     p.star(119, 81, 27, 40, _rgb(accent_secondary, 231))
     p.text((188, 57), spec.series.upper(), 34, _rgb("#e7c9ad"), tracking=8)

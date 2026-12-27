@@ -25,6 +25,25 @@ class CardMaterialTests(unittest.TestCase):
         self.assertTrue(np.allclose(np.array(relief),np.array(height),atol=1))
         self.assertLess(np.asarray(rough)[:,-10:].mean(),np.asarray(rough)[:,:10].mean())
 
+    def test_default_tooling_has_narrow_seats_without_periodic_medallion(self):
+        w, h = 320, 448
+        outer = Image.new("L", (w, h), 255)
+        aperture = Image.new("L", (w, h))
+        ImageDraw.Draw(aperture).rectangle((31, 44, 289, 350), fill=255)
+        plate = Image.new("RGBA", (w, h), (18, 21, 27, 255))
+        front, hf, _ = emboss(plate, outer, aperture)
+        back, hb, _ = emboss(plate, outer, aperture, reverse=True)
+        y = round(h*.443)
+        # The two long edge runs remain straight: only subpixel brush noise
+        # may vary the height along the side rails.
+        self.assertLess(np.ptp(np.asarray(hf)[95:330, 8]), 12)
+        # The unadorned back is a uniform dark recess, not a repeating relief.
+        core = np.asarray(hb)[y-50:y+50, 99:221]
+        self.assertLess(np.ptp(core), 10)
+        for im in (front, back):
+            self.assertLess(np.asarray(im)[80:330, 55:266,:3].mean(), 32)
+            self.assertGreater(np.asarray(im)[60:345, 1:4,2].mean(), 30)
+
     def test_registered_layers_reject_mismatched_source_size(self):
         with tempfile.TemporaryDirectory() as root:
             root=Path(root)

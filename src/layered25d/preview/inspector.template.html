@@ -103,7 +103,7 @@ footer{display:flex;justify-content:space-between;align-items:center;padding:8px
     <section class="card">
       <h2>2.5D 视差参数 <span>Edge inspection</span></h2>
       <div class="row"><button class="btn" id="btn-risk" aria-pressed="false">显示遮挡风险 (E)</button></div>
-      <small style="color:var(--muted)">倾斜时，琥珀色标出缺失背面或超出图幅的采样区域，不代表还原了隐藏细节。</small>
+      <small style="color:var(--muted)">倾斜时，琥珀色标出图内真实深度断层可能露出的区域。画幅越界不当作遮挡；单张深度图不能还原隐藏细节。</small>
       <div class="ctrl"><label for="depth-amt">视差强度</label><output id="depth-amt-v">0.032</output><input id="depth-amt" type="range" min="0" max="0.09" step="0.002" value="0.032"></div>
       <div class="ctrl"><label for="max-angle">最大倾角 (°)</label><output id="max-angle-v">6.0°</output><input id="max-angle" type="range" min="1" max="15" step="0.5" value="6"></div>
       <div class="ctrl"><label for="focus-plane">焦平面深度</label><output id="focus-plane-v">0.55</output><input id="focus-plane" type="range" min="0" max="1" step="0.02" value="0.55"></div>
@@ -122,7 +122,7 @@ footer{display:flex;justify-content:space-between;align-items:center;padding:8px
       <div class="ctrl"><label for="light-int">主光强度</label><output id="light-int-v">1.15</output><input id="light-int" type="range" min="0" max="2.5" step="0.05" value="1.15"></div>
       <div class="ctrl"><label for="light-z">光源高度 Z</label><output id="light-z-v">0.48</output><input id="light-z" type="range" min="0.12" max="1.2" step="0.02" value="0.48"></div>
       <div class="ctrl"><label for="spec-amt">高光光泽</label><output id="spec-amt-v">0.38</output><input id="spec-amt" type="range" min="0" max="1.2" step="0.02" value="0.38"></div>
-      <div class="ctrl"><label for="ambient-amt">环境底光</label><output id="ambient-amt-v">0.55</output><input id="ambient-amt" type="range" min="0.1" max="1.0" step="0.02" value="0.55"></div>
+      <div class="ctrl"><label for="ambient-amt">环境底光</label><output id="ambient-amt-v">0.94</output><input id="ambient-amt" type="range" min="0.1" max="1.0" step="0.02" value="0.94"></div>
       <div class="ctrl">
         <label>光色预设</label>
         <div class="preset-colors" id="light-swatches">
@@ -173,7 +173,7 @@ const state = {
   lightInt: 1.15,
   lightZ: 0.48,
   specAmt: 0.38,
-  ambientAmt: 0.55,
+  ambientAmt: 0.94,
   lightColor: [1.0, 0.96, 0.92],
   yaw: 0, pitch: 0, targetYaw: 0, targetPitch: 0,
   lightX: 0.56, lightY: 0.38,
@@ -287,7 +287,7 @@ function synthesizeNormalFromDepthCanvas(strength = 3.2) {
   }
   const sq=Float32Array.from(src,v=>v*v), mean=new Float32Array(count),
         ww=new Float32Array(count), bb=new Float32Array(count);
-  for(const [scale,weight] of [[1,.22],[3,.43],[7,.35]]){
+  for(const [scale,weight] of [[1,.10],[3,.32],[7,.58]]){
     const r=Math.max(1,Math.round(scale*Math.min(w,h)/512));
     const blur=(input,dest)=>{box(input,tmp,w,h,1,w,r);box(tmp,dest,h,w,w,1,r);};
     blur(src,mean); blur(sq,sm);
@@ -307,12 +307,34 @@ function synthesizeNormalFromDepthCanvas(strength = 3.2) {
       sy[i]+=weight/r*slope(sm[i]-sm[Math.max(0,y-r)*w+x],sm[Math.min(h-1,y+r)*w+x]-sm[i]);
     }
   }
-  const gain=Math.min(w,h)*strength/12;
+  const gain=Math.min(w,h)*strength/12, edgeR=Math.max(1,Math.round(Math.min(w,h)/384));
+  // Separable monotone queues make the confidence mask linear in pixels,
+  // even when users drag in a high-resolution phone image.
+  function extreme(input,dest,len,lines,step,row,sign) {
+    const queue=new Int32Array(len);
+    for(let k=0;k<lines;k++){
+      const base=k*row; let head=0,tail=0,next=0;
+      for(let j=0;j<len;j++){
+        while(next<len && next<=j+edgeR){
+          const v=sign*input[base+next*step];
+          while(tail>head && sign*input[base+queue[tail-1]*step]<=v) tail--;
+          queue[tail++]=next++;
+        }
+        while(queue[head]<j-edgeR) head++;
+        dest[base+j*step]=input[base+queue[head]*step];
+      }
+    }
+  }
+  extreme(src,tmp,w,h,1,w,1);extreme(tmp,mean,h,w,w,1,1);
+  extreme(src,tmp,w,h,1,w,-1);extreme(tmp,sm,h,w,w,1,-1);
   for(let i=0;i<count;i++){
     const x=sx[i]*gain, y=sy[i]*gain, len=Math.hypot(x,y), limit=1.8;
     const k=limit*Math.tanh(len/limit)/Math.max(len,1e-12);
-    const inv=1/Math.hypot(x*k,y*k,1), p=i*4;
-    od[p]=Math.round(127.5*(x*k*inv+1)); od[p+1]=Math.round(127.5*(y*k*inv+1));
+    const lo=sm[i], hi=mean[i];
+    const step=Math.min(1,Math.max(0,(hi-lo-.055)/(.22-.055)));
+    const trusted=k*(1-step*step*(3-2*step));
+    const inv=1/Math.hypot(x*trusted,y*trusted,1), p=i*4;
+    od[p]=Math.round(127.5*(x*trusted*inv+1)); od[p+1]=Math.round(127.5*(y*trusted*inv+1));
     od[p+2]=Math.round(127.5*(inv+1)); od[p+3]=255;
   }
   nctx.putImageData(out, 0, 0);
@@ -435,6 +457,11 @@ vec2 parallaxUv(vec2 uv,out float risk,out float hole,out vec3 back){
   }
   float hit=(lo+hi)*.5;
   vec2 q=projectRay(uv,hit,shift);
+  // Clamped texture padding is a crop, not evidence of a scene occluder.
+  // Depth fans use up to 5 source pixels; test that footprint as well.
+  vec2 p0=projectRay(uv,0.,shift),p1=projectRay(uv,1.,shift);
+  vec2 m=min(min(p0,1.-p0),min(p1,1.-p1))*size;
+  float interior=smoothstep(4.,7.,min(m.x,m.y));
   // A crossing on a depth step may be a fictitious sidewall rather than
   // a front surface. Reuse the far-side edge colour instead of dragging the
   // foreground into a newly exposed strip. Never invent hidden texture.
@@ -486,8 +513,10 @@ vec2 parallaxUv(vec2 uv,out float risk,out float hole,out vec3 back){
       }
     }
   }
-  vec2 margin=min(q,1.0-q)*size;
-  risk=max(gap,1.0-smoothstep(-.5,.5,min(margin.x,margin.y)));
+  // Require evidence of an interior near/far separation, not a clamped
+  // footprint or an ordinary shallow slope. Transparent output is not
+  // promoted to an opaque UI border.
+  risk=gap*interior*smoothstep(.08,.20,jump);
   return clamp(q,0.5/size,1.0-0.5/size);
 }
 void main(){
@@ -537,12 +566,9 @@ void main(){
     }
     base=vec4(sum.rgb/max(sum.a,.0001),sum.a/w);
   }
-  if(uRisk!=0 && risk>.01){
-    vec3 amber=vec3(1.0,.50,.075);
-    fragColor=vec4(mix(base.rgb,amber,risk*.84),max(base.a,risk)); return;
-  }
-  if(uFlash == 0){
-    fragColor = base;
+  vec3 amber=vec3(1.0,.57,.13);
+  if(uFlash==0){
+    fragColor=vec4(mix(base.rgb,amber,(uRisk!=0?.64:0.)*risk),base.a);
     return;
   }
   vec3 N = normalize(texture(uNormal, pUv).rgb * 2.0 - 1.0);
@@ -561,17 +587,24 @@ void main(){
   float ndl = max(dot(N, L), 0.0);
   float spec = pow(max(dot(N, H), 0.0), 34.0) * uSpec;
   float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.14;
-  // Soft photographic shoulder keeps white linework readable under the lamp.
-  float field=uLightMode==0?atten:1.0;
-  float power=field*uLightInt;
-  vec3 lit=base.rgb*(uAmbient+uLightCol*power*ndl*.65)+uLightCol*power*(spec*.20+rim);
-  if(uLightMode==2){
-    float edge=(1.0-clamp(dot(N,V),0.,1.));
-    lit=base.rgb*(uAmbient*.8+.2)+uLightCol*power*(pow(edge,1.5)*.34+ndl*.14);
-  }
-  vec3 hot=max(lit-.82,0.);
-  lit=min(lit,vec3(.82))+.18*(1.-exp(-hot/.18));
-  fragColor = vec4(lit, base.a);
+  // These are already painted colours rather than an unlit PBR texture.
+  // Neutral fill preserves the illustration; the directional key adds
+  // only a modest highlight. Bright pixels retain their original hue and
+  // linework because the key uses only their spare headroom.
+  float power=uLightInt*(uLightMode==0?atten:1.);
+  float surface=ndl*.32 + spec*.24 + rim*.65;
+  if(uLightMode==2)
+    surface=pow(1.-clamp(dot(N,V),0.,1.),1.45)*.48+ndl*.13;
+  vec3 lit=base.rgb*uAmbient;
+  vec3 headroom=1.-lit;
+  // Keep dark ink and deep backgrounds anchored; headroom alone would
+  // let a small highlight add an unintended gray veil over them.
+  float pigment=dot(base.rgb,vec3(.2126,.7152,.0722));
+  float reflective=smoothstep(.10,.68,pigment);
+  vec3 highlight=reflective*(1.-exp(-max(vec3(0.),uLightCol*power*surface)));
+  lit+=headroom*highlight;
+  if(uRisk!=0) lit=mix(lit,amber,risk*.64);
+  fragColor=vec4(lit,base.a);
 }`;
 
 function initWebGL() {

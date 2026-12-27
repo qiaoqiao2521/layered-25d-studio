@@ -15,3 +15,7 @@ node_modules/
 *.psd
 .DS_Store
 .env
+*.bak*
+*.log
+*.db
+*.sqlite*

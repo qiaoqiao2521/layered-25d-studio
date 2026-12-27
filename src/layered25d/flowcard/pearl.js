@@ -1,30 +1,36 @@
-// Original optical bath: analytic inverse advection of a marbled mica sheet
-// around two counter-rotating cores; viscous memory is shared with the CPU path.
-function pearlBath(canvas,guard,swatches) {
+// Translucent optical fluid: only advected mica grains scatter light.
+function pearlBath(canvas,guard) {
  const halo=[guard.x/W,guard.y/H,guard.rx/W,guard.ry/H];
- const oil={suspension:.33,velocity:0,offset:0,t:0,last:-1};
- const rgb = value=>value.split(",").map(n=>Number(n)/255);
+ const oil={suspension:.27,velocity:0,offset:0,t:0,jolt:0};
+
  let device=null,readCore=null,resizeFilm=null,kind="canvas2d",lastDraw=-1;
  let budgetEMA=1/60,level=1,held=0;
  const phone=matchMedia("(max-width:650px)").matches;
  function fallback(c){
   const g=c.getContext("2d",{alpha:true});c.width=315;c.height=440;
   readCore=()=>g.getImageData(Math.round(halo[0]*c.width),Math.round(halo[1]*c.height),1,1).data[3];
+  let seed=19139;
+  const rng=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+  const powder=Array.from({length:1950},()=>[rng(),rng(),rng(),rng()]);
   return state=>{
    const {suspension:k,offset:v,t}=oil,w=c.width,h=c.height;
    g.clearRect(0,0,w,h);
-   // Translucent folded ribbons at different densities. Their shared streamline
-   // tangent makes them read as oil rather than disconnected drifting specks.
-   for(let band=0;band<3;band++) {
-    const tint=swatches[(band+1)%swatches.length],sediment=h*(.82-k*.35);
-    for(let j=0;j<67;j++){
-     const u=j/67, start=sediment+h*(u-.57)*(.31+.66*k),drift=v*14+Math.sin(t*.23+band)*6;
-     g.beginPath(); g.moveTo(-18,start);
-     g.bezierCurveTo(w*.24+drift,start-42*Math.sin(u*3+band),w*.17,start-88*k,w*.45,start+22*Math.sin(u*5+t*.15));
-     g.bezierCurveTo(w*.66+drift*.5,start+61*Math.sin(u*4+band),w*.58,start-48,w+15,start+30*Math.sin(u*5+band));
-     g.lineWidth=.5+(1-u)*1.4;
-     g.strokeStyle="rgba("+tint+","+(Math.pow(.5+.5*Math.cos(j*.74+band),2)*.19+.024)+")";g.stroke();
-    }
+   const sweep=.36-state.yaw*.016+state.pitch*.014;
+   const prism=g.createLinearGradient(0,0,w,h*.52);
+   const at=(x,a)=>prism.addColorStop(Math.max(0,Math.min(1,sweep+x)),a);
+   at(-.12,"#d779ff00");at(-.075,"#f4a6ff43");at(-.03,"#8cb3ff3b");
+   at(.018,"#9bfeff45");at(.060,"#ffcfc731");at(.12,"#ffd8b700");
+   g.fillStyle=prism;g.fillRect(0,0,w,h);
+   const s=Math.sin(t*.54),xShift=state.yaw*.0023;
+   for(let i=0;i<powder.length;i++) {
+    const [u,jitter,size,tint]=powder[i];
+    const x=((u+xShift+.036*Math.sin(jitter*14+t+v)+1)%1);
+    const lift=Math.min(.71,.077+k*.65);
+    const stream=Math.sin(9*x+jitter*3-v+t*.14)*lift*.16;
+    const y=.80-lift*jitter+stream+Math.sin(jitter*8+s*.7)*lift*.11;
+    const power=(.070+k*.83)*(.3+.7*size)*(.35+.65*Math.pow(.5+.5*Math.cos(t*1.3+tint*46+state.yaw*.091),5));
+    g.fillStyle="rgba("+(tint<.48?"203,224,255":tint<.86?"232,190,252":"255,235,217")+","+power+")";
+    g.fillRect(x*w,y*h,.3+size*.82,.32+size*.60);
    }
    g.save();g.translate(halo[0]*w,halo[1]*h);g.scale(halo[2]*w,halo[3]*h);
    const feather=g.createRadialGradient(0,0,1,0,0,1.6);feather.addColorStop(0,"#000");feather.addColorStop(1,"#0000");
@@ -44,43 +50,53 @@ precision highp float;
 out vec4 color;
 uniform vec2 resolution,tilt;
 uniform vec4 flow,guard;
-uniform vec3 rose,gold,lilac;
 float hash(vec2 p){vec3 v=fract(p.xyx*vec3(.1031,.0973,.1099));v+=dot(v,v.yzx+31.19);return fract((v.x+v.y)*v.z);}
-float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
-vec2 fold(vec2 p,vec2 c,float spin,float extent){
- vec2 d=p-c;float a=spin*exp(-dot(d,d)/extent);float s=sin(a),b=cos(a);
- return c+mat2(b,s,-s,b)*d;
+vec2 twist(vec2 p,vec2 center,float moment,float radius){
+ vec2 d=p-center;
+ float a=moment*exp(-dot(d,d)/radius);
+ return center+mat2(cos(a),sin(a),-sin(a),cos(a))*d;
+}
+float dust(vec2 p,float spacing,float seed,float angle){
+ vec2 cell=floor(p*spacing);
+ float n=hash(cell+seed);
+ vec2 site=vec2(.22+.56*n,.22+.56*hash(cell+19.+seed));
+ vec2 d=fract(p*spacing)-site;
+ float r=.043+.125*n*n;
+ float aa=min(.21,spacing/resolution.x*.37);
+ float spot=1.-smoothstep(r,r+aa,length(d*vec2(.90,1.12)));
+ float flash=.24+.76*pow(.5+.5*cos(angle+n*31.4),4.);
+ return spot*flash*smoothstep(.05,.52,n);
 }
 void main(){
  vec2 uv=vec2(gl_FragCoord.x/resolution.x,1.-gl_FragCoord.y/resolution.y);
- float k=flow.y,t=flow.x;vec2 p=uv*vec2(1.,1.3968);
- float h=uv.y+.14*tilt.x*(uv.x-.5)+.033*sin(uv.x*9.+flow.z);
- // Settled mica pools at the lower end. A gesture suspends the pigment
- // throughout the chamber before a longer exponential settling time.
- float bed=smoothstep(.67-.58*k,.81-.20*k,h);
- vec2 q=p+vec2(0.,-.09*t)-.035*tilt;
- q=fold(q,vec2(.30,.77-.09*t+.08*sin(flow.z)),2.4+2.9*k+flow.z,.089);
- q=fold(q,vec2(.72,.92-.09*t+.06*cos(flow.z)),-2.5-2.7*k-flow.z*.6,.085);
- float warp=noise(q*3.5+vec2(t*.09,0.));
- float strata=q.y+.075*sin(q.x*12.+warp*4.)+.11*warp+.027*noise(q*13.);
- float fil=.5+.5*cos(76.*strata+5.*noise(q*7.));
- // Pigment blooms and breaks ridges: a mica slurry is not a stack of perfect sine rings.
- float cloud=noise(q*8.+vec2(3.3*warp,0.));
- float satin=(.15+.85*pow(fil,1.8))*(.18+.52*noise(q*vec2(6,29))+.48*cloud);
- float vein=.5+.5*cos(272.*strata+8.*noise(q*18.));vein*=vein;
- vec2 grainUV=p*vec2(420.)+q*8.;float micro=hash(floor(grainUV));
- float mica=pow(micro,7.)*smoothstep(.18,1.,abs(sin(micro*16.+tilt.x*3.+flow.z)));
- float ink=bed*(.11+.62*satin+.13*vein+.38*mica)*(.53+.79*cloud)+(.07+.16*k)*satin;
- float path=uv.x*.78+uv.y*.51+tilt.x*.40-tilt.y*.25;
- float spec=pow(max(0.,cos(path*7.6)),10.);
- vec3 spectrum=.54+.46*cos(6.283*(path*1.65+vec3(.02,.35,.68)));
- vec3 pigment=mix(lilac,rose,smoothstep(.25,.75,warp));
- pigment=mix(pigment,gold,clamp(satin*.86+vein*.18,0.,1.));
- pigment=mix(pigment,spectrum,.095+spec*.20);
- pigment+=mica*.36+spec*.12;
- vec2 d=(uv-guard.xy)/guard.zw;float zone=smoothstep(1.,1.62,length(d));
- float a=zone*clamp(ink*.76+spec*.13,0.,.82);
- color=vec4(pigment,a);
+ float k=flow.y,t=flow.x,burst=flow.w;
+ vec2 p=uv*vec2(1.,1.3968);
+ vec2 q=twist(p,vec2(.31,.91-.34*k),k*2.9+flow.z*.45+burst*1.8,.074);
+ q=twist(q,vec2(.74,.89-.17*k),-k*2.7-flow.z*.58-burst*1.65,.059);
+ q-=vec2(.07*sin(flow.z),.08*t);
+ vec2 r=twist(p,vec2(.60,1.02-.31*k),-2.2*k+flow.z*.31,.088);
+ r-=vec2(.09*tilt.x,.051*t);
+ // A dilute suspension over a narrow sediment bed, then transient streamwise
+ // concentration. Density modulates discrete grains, never an opaque stripe.
+ float bed=exp(-pow((uv.y-.786+.052*tilt.x*(uv.x-.5))/(.040+.244*k),2.));
+ float lanes=.5+.5*cos(q.y*34.+q.x*2.6+sin(r.x*7.)*2.8);
+ float plume=(.055+.33*lanes+.79*burst*pow(lanes,3.2))*smoothstep(.12,.59,uv.y+.40*k);
+ float density=(.059+.40*k)*bed+plume*k*.58;
+ float m=dust(q,150.,1.,tilt.x*2.8+tilt.y*1.7+flow.z+t*.22);
+ float n=dust(r,213.,37.,tilt.x*4.-tilt.y*1.6+t*.17);
+ float mica=clamp(density*(m*.77+n*.83),0.,.78);
+ float zone=smoothstep(1.,1.62,length((uv-guard.xy)/guard.zw));
+ // A single separated diffraction lobe moving with incidence; the source
+ // image remains untinted in the middle of the optical window.
+ float g=uv.x*.83+uv.y*.42- .37*tilt.x+.27*tilt.y;
+ float shift=g-.48;
+ vec3 spectral=exp(-pow((vec3(shift)-vec3(.059,.016,-.040))/vec3(.029,.042,.040),vec3(2.)));
+ vec3 white=vec3(.81,.85,1.);
+ vec3 pearl=mix(white,vec3(1.,.84,.96),smoothstep(.30,.63,q.x+.16*sin(r.x*12.)));
+ float edge=.20+.80*smoothstep(.15,.45,abs(uv.x-.5));
+ float film=length(spectral)*.15*edge;
+ vec3 rgb=(pearl*mica+(.46+.54*spectral)*film)/max(1e-4,mica+film);
+ color=vec4(clamp(rgb,0.,1.),zone*min(.84,mica+film));
 }`;
   const prog=gl.createProgram();
   for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,frag]]){
@@ -97,10 +113,9 @@ void main(){
    gl.viewport(0,0,c.width,c.height);gl.uniform2f(ur,c.width,c.height);
   };
   gl.uniform2f(u("resolution"),c.width,c.height);gl.uniform4fv(u("guard"),halo);
-  for(const [idx,name] of ["rose","gold","lilac"].entries()) gl.uniform3fv(u(name),rgb(swatches[idx%swatches.length]));
   gl.viewport(0,0,c.width,c.height);
   readCore=()=>{const px=new Uint8Array(4);gl.readPixels(Math.round(halo[0]*c.width),Math.round((1-halo[1])*c.height),1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);return px[3];};
-  return state=>{gl.uniform2f(ut,state.yaw/28,state.pitch/20);gl.uniform4f(uf,oil.t,oil.suspension,oil.offset,0);gl.drawArrays(gl.TRIANGLES,0,3);};
+  return state=>{gl.uniform2f(ut,state.yaw/28,state.pitch/20);gl.uniform4f(uf,oil.t,oil.suspension,oil.offset,oil.jolt);gl.drawArrays(gl.TRIANGLES,0,3);};
  }
  function dropToCPU(){
   const copy=canvas.cloneNode(false);canvas.replaceWith(copy);canvas=copy;
@@ -119,7 +134,8 @@ void main(){
     if(held>1.4&&goal!==level){level=goal;resizeFilm(level);held=0;}
    }
    const stress=Math.min(1,Math.abs(turn)/24+Math.abs(roll)/18);
-   oil.suspension=Math.min(1,oil.suspension*Math.exp(-dt/5.0)+stress*.60+shake*.9);
+   oil.suspension=Math.min(1,oil.suspension*Math.exp(-dt/4.2)+stress*.20+shake*.95);
+   oil.jolt=Math.min(1,oil.jolt*Math.exp(-dt/1.7)+shake*.96);
    oil.velocity=oil.velocity*Math.exp(-dt/1.35)+turn*.043+shake*1.38;
    oil.offset+=dt*oil.velocity;oil.t+=dt*(.08+.95*oil.suspension);
   },
@@ -130,6 +146,6 @@ void main(){
    lastDraw=state.clock;device(state);
   },
   inspectFace(state){device(state);return readCore();},
-  info(){return {backend:kind,renderScale:level,suspension:oil.suspension,advection:oil.offset};}
+  info(){return {backend:kind,renderScale:level,suspension:oil.suspension,advection:oil.offset,stirring:oil.jolt};}
  };
 }

@@ -33,3 +33,14 @@ class InspectorSurfaceTests(unittest.TestCase):
         n = np.asarray(derive_normal_from_depth(Image.fromarray(src)))
         self.assertLess(float(np.std(n[12:-12,12:-12,0])), 3.0)
         self.assertGreater(float(n[...,2].mean()), 252)
+
+    def test_antialiased_hair_coverage_does_not_become_surface_tilt(self):
+        # A thin diagonal strand with fractional depth coverage at its edges.
+        # The covered pixels are below Nyquist; they are not real 45° bevels.
+        y, x = np.mgrid[:260, :320]
+        d = np.abs(x - .55*y - 60.)
+        depth = np.rint(35 + 175*np.clip(2.7 - d, 0.0, 1.0)).astype(np.uint8)
+        rgb = np.asarray(derive_normal_from_depth(Image.fromarray(depth)), dtype=float)
+        fractional = (depth > 50) & (depth < 195) & (y > 10) & (y < 250)
+        self.assertGreater(int(fractional.sum()), 300)
+        self.assertLess(float(np.abs(rgb[fractional, :2]-127.5).max()), 3.0)

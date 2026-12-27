@@ -79,3 +79,50 @@ def eye_profile(sclera_rgba, aperture_box, shut_rgba, shut_box):
 def eye_lines(profile, x):
     x0,a,b,c=profile
     return tuple(float(np.interp(x-x0,np.arange(len(v)),v)) for v in (a,b,c))
+
+
+def eyelid_pose_maps(profile, box, amount, upper_rgba, *, outer_right=False):
+    """Return fitted aperture coverage and a quiet antialiased ink contour.
+
+    Follow photographed/illustrated source alpha, not a generic ellipse or a
+    compressed copy of the wide-open spikes. Coordinates are the cropped PNG's
+    registered source pixels. The aperture and ink use the same two boundaries.
+    """
+    x0, y0, x1, y1 = box
+    px, top, bottom, contact = profile
+    x = np.arange(x0, x1, dtype=np.float32) + .5
+    y = (np.arange(y0, y1, dtype=np.float32) + .5)[:, None]
+    u = (x - px) / max(1, len(top))
+    window = np.array([1., 2., 3., 4., 3., 2., 1.]) / 16.
+
+    def trace(v):
+        v = np.convolve(np.pad(v, (3, 3), mode="edge"), window, mode="valid")
+        return np.interp(x - px - .5, np.arange(len(v)), v)
+
+    top, bottom, contact = map(trace, (top, bottom, contact))
+    # The top lid does most of the travelling; lower lid joins it at the
+    # registered closed crease rather than widening and revealing old ink.
+    upper = top + (contact - top) * amount
+    lower = bottom + (contact - bottom) * (.40 * amount + .60 * amount**2)
+    band = np.maximum(lower - upper, 0)
+    aperture = np.clip(y - upper + .35, 0, 1) * np.clip(lower - y + .35, 0, 1)
+    aperture *= 1 - smooth((amount - .77) / .12)
+    taper = smooth(u / .085) * smooth((1-u) / .07)
+    thick = max(1.35, len(profile[1])*.018) * (.65 + .35*taper)
+    # Retain one fine sweep at the outer canthus, without carrying the
+    # original wide-open spikes through the descending lid.
+    dist_out = (1-u) if outer_right else u
+    accent = np.exp(-((dist_out-.095)/.064)**2)
+    outer_taper = (1-smooth((amount-.73)/.22))*accent
+    lash = np.clip(thick + .42 + outer_taper*.38 -
+                   abs(y - upper + outer_taper*max(1.1,len(profile[1])*.018)), 0, 1) * taper
+    # Tighter than a second black line: only a light under-lid touch.
+    lash_low = np.clip(thick*.34 + .45 - abs(y - lower), 0, 1) * taper * .48 * smooth(band/6)
+    ink_alpha = np.maximum(lash, lash_low)
+    src = np.asarray(upper_rgba)
+    strong = (src[..., 3] > .65) & (src[..., :3].mean(axis=-1) < .24)
+    tone = np.median(src[..., :3][strong], axis=0) if strong.any() else np.array([.18, .075, .10])
+    ink = np.empty((*ink_alpha.shape, 4), dtype=np.float32)
+    ink[..., :3] = tone
+    ink[..., 3] = ink_alpha
+    return aperture.astype(np.float32), ink

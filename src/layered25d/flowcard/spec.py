@@ -42,9 +42,9 @@ DEFAULT_THEME = {
     "web_colors_rgb": [
         "226,157,151", "247,221,157", "195,195,233", "239,231,217",
     ],
-    "metal_titanium": "41404a",
-    "metal_nickel": "ad9ea1",
-    "metal_lacquer": "7c233a",
+    "metal_titanium": "282f3c",
+    "metal_nickel": "8594a8",
+    "metal_lacquer": "222633",
     "metal_carbon": "202126",
 }
 

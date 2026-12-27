@@ -209,11 +209,11 @@ def main() -> None:
         lk(q.outputs[0], out.inputs[0])
         return m
 
-    titanium = brushed("01 · Titanium shell", theme.get("metal_titanium", "41404a"), 0.273)
-    nickel = brushed("01 · Pearl nickel edge", theme.get("metal_nickel", "ad9ea1"), 0.185, 0.89)
-    lacquer = brushed("01 · Lacquer seal", theme.get("metal_lacquer", "7c233a"), 0.256, 0.64, 118.0)
+    titanium = brushed("01 · Titanium shell", theme.get("metal_titanium", "282f3c"), 0.273)
+    nickel = brushed("01 · Pearl nickel edge", theme.get("metal_nickel", "8594a8"), 0.185, 0.89)
+    lacquer = brushed("01 · Lacquer seal", theme.get("metal_lacquer", "222633"), 0.280, 0.64, 118.0)
     carbon = brushed("01 · Carbon backing", theme.get("metal_carbon", "202126"), 0.36, 0.72)
-    glazedrim = brushed("01 · Optical chamfer", "6a596b", 0.18, 0.68)
+    glazedrim = brushed("01 · Optical chamfer", "5f6e86", 0.18, 0.68)
 
     w_px, h_px = man["canvas_px"]
     to_world = lambda pt: ((pt[0] - w_px * 0.5) * 0.002, (h_px * 0.5 - pt[1]) * 0.002)
@@ -353,8 +353,8 @@ def main() -> None:
                 for plate in (h,r):
                     plate.image.colorspace_settings.name = "Non-Color"
                 bump = ns.new("ShaderNodeBump")
-                bump.inputs["Strength"].default_value = .38
-                bump.inputs["Distance"].default_value = .004
+                bump.inputs["Strength"].default_value = .29
+                bump.inputs["Distance"].default_value = .0019
                 lk(h.outputs["Color"], bump.inputs["Height"])
                 lk(bump.outputs[0], q.inputs["Normal"])
                 lk(r.outputs["Color"], q.inputs["Roughness"])
@@ -367,9 +367,9 @@ def main() -> None:
 
     make_layer("Substrate | rear window floor", 0.048, c_rear, groups["rear chamber"], ink_mat("02 · Window floor", "window_back"), inner_w)
     make_layer("Face engravings | front bezel", 0.156, c_print, groups["duplex print"], ink_mat("02 · Front bezel", "chrome_front", 1.0, 0.19, 85.0), inset_poly(outer_w, 0.011, 0.011))
-    make_layer("Reverse engraving | back artwork", -0.0634, c_print, groups["duplex print"], ink_mat("02 · Reverse print", "back", 1.0, 0.26, 254.0), inset_poly(outer_w, 0.040, 0.037), opposite=True)
+    make_layer("Reverse engraving | back artwork", -0.0634, c_print, groups["duplex print"], ink_mat("02 · Reverse print", "back", 1.0, 0.29, 208.0), inset_poly(outer_w, 0.040, 0.037), opposite=True)
     make_layer("Rear diffraction | iridescent foil", 0.068, c_rear, groups["rear chamber"], ink_mat("03 · Rear foil", "foil_back", 1.24, 0.26, 306.0), inner_w)
-    make_layer("Front etched foil | face excluded", 0.141, c_opt, groups["glazing"], ink_mat("06 · Front foil", "foil_front", 1.05, 0.20, 269.0), inner_w)
+    make_layer("Front etched foil | face excluded", 0.141, c_opt, groups["glazing"], ink_mat("06 · Front foil", "foil_front", 0.86, 0.20, 269.0), inner_w)
 
     # Portrait with 3-state blink mixer + subtle chest breath shape key (face fixed)
     pm, ns, lk, om = make_mat("04 · Portrait Master")
@@ -431,85 +431,79 @@ def main() -> None:
     glk(gdd.outputs["Value"], grr.inputs["Value"])
     glv = gns.new("ShaderNodeLayerWeight")
     glv.inputs[0].default_value = 0.44
-    glv_lobe = mathop(gns, glk, "MULTIPLY_ADD", glv.outputs["Fresnel"], 0.33)
-    glv_lobe.node.inputs[2].default_value = 0.031
+    glv_lobe = mathop(gns, glk, "MULTIPLY_ADD", glv.outputs["Fresnel"], 0.165)
+    glv_lobe.node.inputs[2].default_value = 0.016
     ghaz = mathop(gns, glk, "MULTIPLY", glv_lobe, grr.outputs["Result"])
-    gill = bsdf("Optical glaze", gns, glk, _colorhex("e3b8c6"), 0.93, 0.195, 325.0)
+    gill = bsdf("Optical glaze", gns, glk, _colorhex("c5c8df"), 0.91, 0.155, 295.0)
     glk(mix_sh(gns, glk, gns.new("ShaderNodeBsdfTransparent").outputs[0], gill.outputs[0], ghaz), gout.inputs[0])
 
     front_window = make_layer("Clear front window | face protected", 0.150, c_opt, groups["glazing"], gm, inset_poly(inner_w, 0.014, 0.012, win_center))
     front_window["face_uv_center"] = [round(fx / w_px, 5), round(1.0 - fy / h_px, 5)]
 
-    # Two physical sheets of suspended mica live on opposite sides of the art.
-    # The UV field is pulled along a viscous, lagged version of the recorded tilt.
+    # Two optical sheets. Small discrete grains carry the pigment and moving
+    # reflected color; the surrounding oil is clear, not a filled band.
     bath_controls = []
-    for near, z, tint in [(False,.085,"c39e9c"), (True,.137,"c6b2d2")]:
-        m, ns, lk, om = make_mat("Oil bath / " + ("surface nacre" if near else "abyss gold"))
+    for near, z in [(False,.085), (True,.137)]:
+        m, ns, lk, om = make_mat("Clear oil / " + ("front mica" if near else "rear mica"))
         uv = ns.new("ShaderNodeTexCoord").outputs["UV"]
         mapping = ns.new("ShaderNodeMapping")
         mapping.inputs["Scale"].default_value=(1.,1.40,1.)
         lk(uv,mapping.inputs["Vector"])
-        bath_controls.append((mapping,near))
-        # A slow marble field warps a family of streamlines. Avoid the equally
-        # spaced horizontal ridges of a stock Wave node, particularly over hair.
+        mix_state = ns.new("ShaderNodeValue")
+        mix_state.name = "Oil resuspension"
+        k = mix_state.outputs[0]
+        bath_controls.append((mapping,near,mix_state))
         cloud = ns.new("ShaderNodeTexNoise")
-        cloud.inputs["Scale"].default_value = 2.35 if near else 2.85
-        cloud.inputs["Detail"].default_value = 2.1
-        cloud.inputs["Roughness"].default_value = .38
-        cloud.inputs["Distortion"].default_value = .88
+        cloud.inputs["Scale"].default_value = 3.4
+        cloud.inputs["Detail"].default_value = 1.5
+        cloud.inputs["Distortion"].default_value = 1.2
         lk(mapping.outputs["Vector"], cloud.inputs["Vector"])
-        axis = ns.new("ShaderNodeSeparateXYZ")
-        lk(mapping.outputs["Vector"], axis.inputs[0])
-        path = mathop(ns,lk,"MULTIPLY_ADD",axis.outputs["Y"],.24)
-        lk(cloud.outputs["Fac"],path.node.inputs[2])
-        def lamella(freq):
-            band = mathop(ns,lk,"SINE",mathop(ns,lk,"MULTIPLY",path,freq))
-            band = mathop(ns,lk,"MULTIPLY_ADD",band,.5)
-            band.node.inputs[2].default_value=.5
-            return mathop(ns,lk,"POWER",band,2.4)
-        coarse = lamella(54.)
-        fibres = lamella(196.)
-        pattern = mathop(ns,lk,"MULTIPLY_ADD",coarse,.66)
-        lk(mathop(ns,lk,"MULTIPLY",fibres,.19),pattern.node.inputs[2])
-        flakes=ns.new("ShaderNodeTexNoise")
-        flakes.inputs["Scale"].default_value=320
-        flakes.inputs["Detail"].default_value=2
-        lk(mapping.outputs["Vector"],flakes.inputs["Vector"])
+        dist = mathop(ns,lk,"MULTIPLY_ADD",cloud.outputs["Fac"],.072)
+        dist.node.inputs[2].default_value=-.036
+        vec=ns.new("ShaderNodeCombineXYZ");lk(dist,vec.inputs[0]);lk(mathop(ns,lk,"MULTIPLY",dist,-1.6),vec.inputs[1])
+        displaced=ns.new("ShaderNodeVectorMath");displaced.operation="ADD"
+        lk(mapping.outputs["Vector"],displaced.inputs[0]);lk(vec.outputs[0],displaced.inputs[1])
+        flakes=ns.new("ShaderNodeTexVoronoi");flakes.voronoi_dimensions="2D"
+        flakes.inputs["Scale"].default_value=183 if near else 244
+        lk(displaced.outputs[0],flakes.inputs["Vector"])
+        def ramp(value, start, end, lo=0., hi=1.):
+            node=ns.new("ShaderNodeMapRange")
+            node.interpolation_type="SMOOTHERSTEP"
+            for name,v in (("From Min",start),("From Max",end),("To Min",lo),("To Max",hi)):
+                if isinstance(v,(int,float)):
+                    node.inputs[name].default_value=v
+                else:
+                    lk(v,node.inputs[name])
+            lk(value,node.inputs["Value"])
+            return node.outputs["Result"]
+        grain = ramp(flakes.outputs["Distance"], .06, .20 if near else .23, 1., 0.)
+        ncol=ns.new("ShaderNodeSeparateColor");lk(flakes.outputs["Color"],ncol.inputs[0])
+        glint = ramp(ncol.outputs["Red"], .06, .88, .18, 1.)
         nacre=ns.new("ShaderNodeValToRGB")
         rr=nacre.color_ramp
-        for i,hue in enumerate(("463855",tint)):
-            rr.elements[i].color=_colorhex(hue)
-        for stop,hue in ((.38,"765579"),(.72,"b67d93"),(.87,"dfb68b")):
+        for n,hue in enumerate(("90c5fb","f4d3dd")):
+            rr.elements[n].color=_colorhex(hue)
+        for stop,hue in ((.29,"b2a2ec"),(.64,"e5e6fb"),(.86,"edc5ec")):
             rr.elements.new(stop).color=_colorhex(hue)
-        lk(pattern,nacre.inputs[0])
-        pmica=bsdf("Fine mica suspension",ns,lk,_colorhex(tint),.48,.27,270.)
+        lk(ncol.outputs["Green"],nacre.inputs[0])
+        pmica=bsdf("Fine nacre",ns,lk,_colorhex("d3dbff"),.52,.27,265.)
         lk(nacre.outputs["Color"],pmica.inputs["Base Color"])
         lk(nacre.outputs["Color"],pmica.inputs["Emission Color"])
-        pmica.inputs["Emission Strength"].default_value=.39
-        micro=ns.new("ShaderNodeBump");micro.inputs["Distance"].default_value=.0016
-        micro.inputs["Strength"].default_value=.19
-        lk(flakes.outputs["Fac"],micro.inputs["Height"]);lk(micro.outputs[0],pmica.inputs["Normal"])
+        pmica.inputs["Emission Strength"].default_value=.65
         direction=ns.new("ShaderNodeSeparateXYZ");lk(uv,direction.inputs[0])
-        settled=ns.new("ShaderNodeMapRange")
-        settled.interpolation_type="SMOOTHERSTEP"
-        settled.inputs["From Min"].default_value=.19
-        settled.inputs["From Max"].default_value=.76
-        settled.inputs["To Min"].default_value=.98
-        settled.inputs["To Max"].default_value=.065
-        lk(direction.outputs["Y"],settled.inputs["Value"])
-        silk=mathop(ns,lk,"MULTIPLY",pattern,cloud.outputs["Fac"])
-        alpha=mathop(ns,lk,"MULTIPLY",silk,settled.outputs["Result"])
+        film_y=direction.outputs["Y"]
+        lift=mathop(ns,lk,"MULTIPLY_ADD",k,.32);lift.node.inputs[2].default_value=.20
+        bed = ramp(film_y,.12,lift, .88,.06)
+        cloud_density = mathop(ns,lk,"MULTIPLY",k,ramp(cloud.outputs["Fac"],.29,.73,.13,1.))
+        alpha=mathop(ns,lk,"MULTIPLY",mathop(ns,lk,"ADD",bed,cloud_density),mathop(ns,lk,"MULTIPLY",glint,grain))
         if near:
             d=ns.new("ShaderNodeVectorMath");d.operation="SUBTRACT";lk(uv,d.inputs[0])
             d.inputs[1].default_value=(fx/w_px,1-fy/h_px,0)
             scal=ns.new("ShaderNodeVectorMath");scal.operation="MULTIPLY";lk(d.outputs[0],scal.inputs[0])
             scal.inputs[1].default_value=(w_px/frx,h_px/fry,0)
             lens=ns.new("ShaderNodeVectorMath");lens.operation="LENGTH";lk(scal.outputs[0],lens.inputs[0])
-            mask=ns.new("ShaderNodeMapRange");mask.interpolation_type="SMOOTHERSTEP"
-            mask.inputs["From Min"].default_value=1.;mask.inputs["From Max"].default_value=1.60
-            lk(lens.outputs["Value"],mask.inputs["Value"])
-            alpha=mathop(ns,lk,"MULTIPLY",alpha,mask.outputs["Result"])
-        alpha=mathop(ns,lk,"MULTIPLY",alpha,.55 if near else .92)
+            alpha=mathop(ns,lk,"MULTIPLY",alpha,ramp(lens.outputs["Value"],1.02,1.66))
+        alpha=mathop(ns,lk,"MULTIPLY",alpha,.78 if near else .91)
         lk(mix_sh(ns,lk,ns.new("ShaderNodeBsdfTransparent").outputs[0],pmica.outputs[0],alpha),om.inputs[0])
         make_layer("Suspended mica / " + ("near" if near else "rear"),z,
                    c_front if near else c_rear,groups["front chamber" if near else "rear chamber"],m,inner_w)
@@ -610,11 +604,16 @@ def main() -> None:
 
     # Circular causal filter: the starting frame is already in the orbit's
     # steady state; frame N+1 receives exactly the first sample. No driver code.
-    for mapping,near in bath_controls:
+    for mapping,near,mix_state in bath_controls:
         grain=np.array(pdata["pose_deg"], dtype=float)[:-1]
         taus=np.arange(len(grain))
         kernel=np.exp(-taus/(fps*(.34 if near else .66)));kernel/=kernel.sum()
         tilt=sum(weight*np.roll(grain,int(t),axis=0) for t,weight in enumerate(kernel))
+        speed = np.linalg.norm(grain-np.roll(grain,1,axis=0),axis=1)*fps
+        suspend = (1-np.exp(-speed/18))**1.8
+        settled = sum(weight*np.roll(suspend,int(t)) for t,weight in enumerate(kernel))
+        values=(.11+.84*settled).tolist()
+        set_keys(mapping.id_data,mix_state.outputs[0].path_from_id("default_value"),values+[values[0]],interp="LINEAR")
         for axis in range(2):
             arr=(tilt[:,1-axis]*(.008 if near else .012)).tolist()
             prop=mapping.inputs["Location"].path_from_id("default_value")
@@ -654,7 +653,7 @@ def main() -> None:
         return m
 
     for q in pdata["particles"]:
-        sc = float(q["scale"])
+        sc = float(q["scale"]) * (.73 if q["kind"] == "star" else .82)
         if q["kind"] == "star":
             n = 8
             uv_pts = [(math.cos(math.pi / 4 * i) * (1.0 if i % 2 == 0 else 0.24) * 0.73, math.sin(math.pi / 4 * i) * (1.0 if i % 2 == 0 else 0.24) * 1.05) for i in range(n)]

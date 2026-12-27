@@ -45,3 +45,15 @@ class PerformanceContract(unittest.TestCase):
         p=eye_profile(white,[9,18,37,30],closed,[9,18,37,30])
         self.assertEqual(eye_lines(p,17),(20.,28.,24.))
         self.assertGreater(eye_lines(p,32)[2],eye_lines(p,12)[2])
+
+    def test_eyelid_aperture_seals_and_lash_stays_quiet(self):
+        from layered25d.live2d.performance import eyelid_pose_maps
+        white=np.zeros((28,40,4),'f');white[4:22,4:37,3]=1
+        dark=np.zeros_like(white);dark[17:20,4:37,3]=1
+        bbox=(0,0,40,28)
+        p=eye_profile(white,bbox,dark,bbox)
+        masks=[eyelid_pose_maps(p,bbox,c,dark) for c in (0.,.38,.76,.91,1.)]
+        areas=[a.sum() for a,_ in masks]
+        self.assertTrue(all(a>b for a,b in zip(areas[:3],areas[1:4])))
+        self.assertEqual(areas[-2:], [0.,0.])
+        self.assertLess(max(np.max((ink[...,3]>.45).sum(axis=0)) for _,ink in masks),8)

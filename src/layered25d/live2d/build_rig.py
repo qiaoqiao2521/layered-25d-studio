@@ -15,7 +15,7 @@ from mathutils import Vector
 import numpy as np
 # Blender invokes this file as --python, outside a package.
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from performance import MOUTH_STATES, eye_profile, eye_lines
+from performance import MOUTH_STATES, eye_profile, eyelid_pose_maps
 
 
 def _parse_args() -> argparse.Namespace:
@@ -75,6 +75,10 @@ def main() -> None:
     res_x, res_y = [int(v) for v in spec.get("render_resolution", [1080, 1920])]
     title = str(spec.get("title", "2.5D Puppet"))
     perf=spec.get("performance",{})
+    # Blender stores FCurve values as float32. Wrap by the stored full turn,
+    # not the double-precision math.tau: the 6 s endpoint projects the same
+    # particles as t=0, without a subframe phase reset.
+    air_cycle = float(np.float32(math.tau))
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -132,6 +136,29 @@ def main() -> None:
         white = layers.get("sclera_"+side)
         if lid and white and "lid_"+side+"_open" in layers:
             profiles[side]=eye_profile(raster(white),white["bbox"],raster(lid),lid["bbox"])
+
+    lid_atlases = {}
+    for side, profile in profiles.items():
+        sc = layers["sclera_"+side]
+        opened = layers["lid_"+side+"_open"]
+        ob = opened["bbox"]
+        b = sc["bbox"]
+        pad=max(3,round((b[2]-b[0])*.065))
+        box=(min(b[0],ob[0])-pad,min(b[1],ob[1])-pad,max(b[2],ob[2])+pad,max(b[3],ob[3])+pad)
+        tw,th=box[2]-box[0],box[3]-box[1]
+        count=6  # 36 independent 8-bit masks; at render cadence a sub-source-pixel step
+        atlas=np.zeros((th*count,tw*count,4),dtype=np.float32)
+        atlas[...,3]=1
+        open_pixels=raster(opened)
+        for i in range(count**2):
+            a,ink=eyelid_pose_maps(profile,box,i/(count**2-1),open_pixels,outer_right=(side=="R"))
+            ty,tx=divmod(i,count)
+            dst=atlas[ty*th:(ty+1)*th,tx*tw:(tx+1)*tw]
+            dst[...,0]=a;dst[...,1]=ink[...,3]
+        w,h=tw*count,th*count
+        im=bpy.data.images.new("Calibrated eyelid aperture "+side,width=w,height=h,alpha=False)
+        im.colorspace_settings.name="Non-Color";im.pixels.foreach_set(atlas[::-1].copy().ravel());im.pack()
+        lid_atlases[side]=(box,count,im,tuple(float(v) for v in ink[0,0,:3]))
 
     mouth_art={st:layers["mouth_"+st] for st in MOUTH_STATES if "mouth_"+st in layers}
     joined_lips = "closed" in mouth_art and len(mouth_art)>1
@@ -254,7 +281,7 @@ def main() -> None:
         em = ns.new("ShaderNodeEmission")
         t = tex_node(ns, img_path)
         if is_bg:
-            add_driver(em.inputs["Strength"],"default_value",f"1+{float(perf.get('stage_breath',.035))}*(1-cos(v))",[("v","air_phase")])
+            add_driver(em.inputs["Strength"],"default_value",f"1+{float(perf.get('stage_breath',.035))}*(1-cos(v%{air_cycle}))",[("v","air_phase")])
             co = ns.new("ShaderNodeTexCoord")
             lk(co.outputs["Window"], t.inputs[0])
             lk(t.outputs[0], em.inputs[0])
@@ -311,21 +338,46 @@ def main() -> None:
             lk(alpha_out,mul.inputs[0]);lk(signal,mul.inputs[1])
             alpha_out=mul.outputs[0]
 
+        def atlas_masks(side):
+            box,count,img,tone=lid_atlases[side]
+            uv=ns.new("ShaderNodeUVMap");uv.uv_map="Calibrated lid pixels"
+            uv_scale=ns.new("ShaderNodeVectorMath");uv_scale.operation="SCALE"
+            lk(uv.outputs[0],uv_scale.inputs[0]);uv_scale.inputs["Scale"].default_value=1/count
+            shift=ns.new("ShaderNodeVectorMath");shift.operation="ADD";lk(uv_scale.outputs[0],shift.inputs[0])
+            rate=(count*count-1)*.5
+            add_driver(shift.inputs[1],"default_value",f"(floor(v*{rate}+.5)%{count})/{count}",[("v","eye_"+side)],0)
+            add_driver(shift.inputs[1],"default_value",f"({count}-1-floor(floor(v*{rate}+.5)/{count}))/{count}",[("v","eye_"+side)],1)
+            sample=tex_node(ns,img);lk(shift.outputs[0],sample.inputs[0])
+            sep=ns.new("ShaderNodeSeparateColor");lk(sample.outputs["Color"],sep.inputs[0])
+            return sep.outputs["Red"],sep.outputs["Green"],tone
+
         side=k[-1]
         if side in profiles and (k.startswith("sclera_") or k.startswith("iris_")):
-            # Both pupils and the eye white see exactly the same moving slit.
-            # Registration UVs keep this clip still during a pupil saccade.
-            bounds=ns.new("ShaderNodeUVMap");bounds.uv_map="Lid aperture"
-            split=ns.new("ShaderNodeSeparateXYZ");lk(bounds.outputs[0],split.inputs[0])
-            mn=ns.new("ShaderNodeMath");mn.operation="MINIMUM"
-            lk(split.outputs[0],mn.inputs[0]);lk(split.outputs[1],mn.inputs[1])
-            diff=ns.new("ShaderNodeMath");diff.operation="SUBTRACT";lk(mn.outputs[0],diff.inputs[0])
-            add_driver(diff.inputs[1],"default_value","v*.5-.035",[("v","eye_"+side)])
-            sharp=ns.new("ShaderNodeMath");sharp.operation="MULTIPLY";sharp.use_clamp=True
-            sharp.inputs[1].default_value=35;lk(diff.outputs[0],sharp.inputs[0])
-            neutral=ns.new("ShaderNodeMath");neutral.operation="MAXIMUM";lk(sharp.outputs[0],neutral.inputs[0])
+            slit,_,_=atlas_masks(side)
+            # At registration, not even the feather around the eye is altered.
+            neutral=ns.new("ShaderNodeMath");neutral.operation="MAXIMUM";lk(slit,neutral.inputs[0])
             add_driver(neutral.inputs[1],"default_value","max(0,1-100*v)",[("v","eye_"+side)])
             gain(neutral.outputs[0])
+            if k.startswith("iris_"):
+                shade=ns.new("ShaderNodeVectorMath");shade.operation="SCALE"
+                lk(color_out,shade.inputs[0]);color_out=shade.outputs[0]
+                add_driver(shade.inputs["Scale"],"default_value","1-.19*v",[("v","eye_"+side)])
+        if k.startswith("lid_"):
+            _,side,state=k.split("_",2)
+            if side in profiles and state in state_tables["eye"]:
+                gate=ns.new("ShaderNodeValue")
+                add_driver(gate.outputs[0],"default_value",
+                    {"open":"max(0,1-v/.56)","closed":"min(1,max(0,(v-1.61)/.20))","half":"1"}[state],
+                    [("v","eye_"+side)])
+                gain(gate.outputs[0])
+        if k.startswith("ink_"):
+            side=k[-1]
+            _,stroke,tone=atlas_masks(side)
+            color=ns.new("ShaderNodeRGB");color.outputs[0].default_value=(*tone,1.)
+            color_out=color.outputs[0];alpha_out=stroke
+            gate=ns.new("ShaderNodeValue")
+            add_driver(gate.outputs[0],"default_value","min(1,v/.56)*min(1,max(0,(1.80-v)/.25))",[("v","eye_"+side)])
+            gain(gate.outputs[0])
         if not joined_lips and k.startswith("mouth_") and k[6:] in MOUTH_STATES:
             strength=ns.new("ShaderNodeValue")
             add_driver(strength.outputs[0],"default_value","v",[("v","mix_"+k[6:])])
@@ -366,13 +418,12 @@ def main() -> None:
                 x, y = xy[lp.vertex_index]
                 uv.data[lp.index].uv = ((x - xx0) / (xx1 - xx0), 1.0 - (y - yy0) / (yy1 - yy0))
         side=k[-1]
-        if side in profiles and (k.startswith("iris_") or k.startswith("sclera_")):
-            uv=me.uv_layers.new(name="Lid aperture")
+        if side in profiles and k.startswith(("iris_","sclera_","ink_")):
+            x0,y0,x1,y1=lid_atlases[side][0]
+            uv=me.uv_layers.new(name="Calibrated lid pixels")
             for lp in me.loops:
                 x,y=xy[lp.vertex_index]
-                top,base,seal=eye_lines(profiles[side],x)
-                c=min(max(seal,top+.25),base-.25)
-                uv.data[lp.index].uv=((y-top)/max(.25,c-top),(base-y)/max(.25,base-c))
+                uv.data[lp.index].uv=((x-x0)/(x1-x0),1-(y-y0)/(y1-y0))
         o = bpy.data.objects.new(k, me)
         o.location.z = z
         col.objects.link(o)
@@ -385,14 +436,14 @@ def main() -> None:
     # True near/far depth planes. Generated alpha discs remain packed / offline;
     # the bright inner core and wide halo use a single premultiplied-safe shader.
     rng=np.random.default_rng(154)
-    for near,n in ((False,29),(True,9)):
+    for near,n in ((False,48),(True,16)):
         col=new_col("Atmosphere | near dust" if near else "Atmosphere | far dust")
         mat=bpy.data.materials.new(col.name);mat.use_nodes=True;mat.surface_render_method="BLENDED"
         ns=mat.node_tree.nodes;ns.clear();link=mat.node_tree.links.new
         uv=ns.new("ShaderNodeTexCoord"); dist=ns.new("ShaderNodeVectorMath");dist.operation="DISTANCE"
         link(uv.outputs["UV"],dist.inputs[0]);dist.inputs[1].default_value=(.5,.5,0)
         fall=ns.new("ShaderNodeValToRGB");r=fall.color_ramp;r.interpolation="EASE"
-        r.elements[0].color=(.42 if near else .60,)*3+(1,)
+        r.elements[0].color=(.61 if near else .70,)*3+(1,)
         r.elements[1].position=.49;r.elements[1].color=(0,0,0,1)
         el=r.elements.new(.14 if near else .09);el.color=(.11,)*3+(1,)
         link(dist.outputs["Value"],fall.inputs[0])
@@ -406,12 +457,12 @@ def main() -> None:
             u0=rng.uniform(.08,.92);v0=rng.uniform(-.03,1.02)
             if near and .22<u0<.78 and v0<.51: u0=.12 if u0<.5 else .88
             x,y=u0*w_px,v0*h_px
-            radius=h_px*rng.uniform(*((.0018,.0043) if near else (.0009,.0023)))
+            radius=h_px*rng.uniform(*((.0025,.0070) if near else (.0015,.0035)))
             d,_=build_plane_mesh("Dust "+str(j),(x-radius,y-radius,x+radius,y+radius),z,1,1,[x-radius,y-radius,x+radius,y+radius],col)
             d.data.materials.append(mat)
-            phi=float(rng.uniform(0,math.tau));amp=frame_h*(.014 if near else .007)
+            phi=float(rng.uniform(0,math.tau));amp=frame_h*(.051 if near else .027)
             for ax,trig in ((0,"sin"),(1,"cos")):
-                add_driver(d,"location",f"{amp}*{trig}(v+{phi})",[("v","air_phase")],ax)
+                add_driver(d,"location",f"{amp}*({trig}(v%{air_cycle}+{phi})+.26*{trig}(2*(v%{air_cycle})+{phi*.75}))",[("v","air_phase")],ax)
 
     def smooth01(v: float) -> float:
         v = max(0.0, min(1.0, v))
@@ -447,7 +498,11 @@ def main() -> None:
         return fw*(.19*math.exp(-e)+.075*math.exp(-ridge))*float(perf.get("facial_relief_gain",1.0))
 
 
-    for lay in manifest["layers"]:
+    ink_layers=[]
+    for side,(box,_,_,_) in lid_atlases.items():
+        source=layers["lid_"+side+"_open"]
+        ink_layers.append({"id":"ink_"+side,"file":source["file"],"bbox":box,"z":float(source["z"])+.00001})
+    for lay in [*manifest["layers"], *ink_layers]:
         k = lay["id"]
         z = float(lay["z"])
         bx = [int(v) for v in lay["bbox"]]
@@ -518,9 +573,14 @@ def main() -> None:
             def jaw_field(x,y):
                 vx=(x-mx)/fw;vy=(y-my)/fh
                 influence=math.exp(-((vx/.31)**2)-((vy-.065)/.17)**2)
-                return fw*.014*vx*influence, fh*float(perf.get("jaw_travel_face_fraction",.031))*influence
+                return fw*.014*vx*influence, fh*float(perf.get("jaw_travel_face_fraction",.049))*influence
             morph("Mandible and cheek release",jaw_field,"v",[("v","jaw_open")])
         if k=="mouth_closed" and joined_lips:
+            by_lip=bx[1]+.14*(bx[3]-bx[1])
+            # Mouth starts on the original pixels. As the voice opens, keep the
+            # upper contact stable and swing the lower lip down with the jaw.
+            morph("Articulated lip gape",lambda x,y:((x-mx)*.28,max(0.,y-by_lip)*1.24),
+                  "v",[("v","jaw_open")])
             # Morph registered bounds as phonemes blend so the outer lip contour
             # and oral aperture meet in space before interpolating pigments.
             for st,part in mouth_art.items():
@@ -533,15 +593,6 @@ def main() -> None:
         if k.startswith("mouth_") and k[6:] in MOUTH_STATES and k[6:] not in ("closed","smirk"):
             mid_y=(bx[1]+bx[3])*.5
             morph("Inner lip aperture",lambda x,y:(0,-(y-mid_y)*.48),"1-v",[("v","jaw_open")])
-        if k.startswith("lid_") and k.endswith("_open") and k.split("_")[1] in profiles:
-            side=k.split("_")[1]
-            def fold(x,y):
-                top,bot,seal=eye_lines(profiles[side],x)
-                # Project the painted ink monotonically onto its own closed-lash
-                # curve. Moving only the upper edge can invert adjacent quads and
-                # produce a fat, jagged shadow just before contact.
-                return 0.,(seal-y)*.95
-            morph("Upper and lower lid contact",fold,"v*.5",[("v","eye_"+side)])
         if k.startswith("brow_"):
             side=k.split("_")[1]
             morph("Orbicularis follow",lambda x,y:(0,.0052*fh),"v*.5",[("v","eye_"+side)])
@@ -555,7 +606,10 @@ def main() -> None:
                     cond = (f"{cat}_{side}", f"abs(v-{state_tables[cat].index(state)})>0.49")
         if k.startswith("lid_") and k.split("_")[1] in profiles:
             _,side,state=k.split("_",2)
-            cond=("eye_"+side,{"open":"v>=1.93","closed":"v<1.93","half":"v>=0"}[state])
+            limits={"open":"v>=.56","closed":"v<=1.61","half":"v>=0"}
+            if state in limits: cond=("eye_"+side,limits[state])
+        if k.startswith("ink_"):
+            cond=("eye_"+k[-1],"v<=0 or v>=1.80")
         if is_pupil or k.startswith("sclera_"):
             cond = (f"eye_{k[-1]}", "v>=1.92" if k[-1] in profiles else "v>1.5")
         if k.startswith("mouth_"):
@@ -611,10 +665,10 @@ def main() -> None:
             for seg, fac in (("middle", 0.55), ("tip", 1.15)):
                 for k in hair_roots:
                     chan(rig, f'pose.bones["{k} / {seg}"].rotation_euler', lambda p, k=k, i=ax, f=fac, seg=seg: (p.get("hair_tip",p["hair"]) if seg=="tip" else p["hair"])[k][i] * f, ax)
-        for bname, ay, az in (("Neck", frame_h*.0014, frame_h*.0010), ("Chest", frame_h*.0044, frame_h*.008), ("Shoulders", frame_h*.0039, frame_h*.0022)):
+        for bname, ay, az in (("Neck", frame_h*.0018, frame_h*.0012), ("Chest", frame_h*.008, frame_h*.013), ("Shoulders", frame_h*.0066, frame_h*.004)):
             chan(rig, f'pose.bones["{bname}"].location', lambda p, a=ay: a * p["breath"], 1)
             chan(rig, f'pose.bones["{bname}"].location', lambda p, a=az: a * p["breath"], 2)
-        chan(rig, 'pose.bones["Chest"].scale', lambda p: 1.0 + 0.006 * p["breath"], 0)
+        chan(rig, 'pose.bones["Chest"].scale', lambda p: 1.0 + 0.015 * p["breath"], 0)
         chan(rig,'pose.bones["Stage"].rotation_euler',lambda p:.035*p["head"][2],2)
         chan(rig,'pose.bones["Stage"].location',lambda p:frame_h*.009*math.sin(p["head"][1]),0)
         values=[(base+p["f"],math.tau*p["f"]/max(1,data["frames"])) for base,data in takes for p in data["poses"]]
@@ -722,7 +776,8 @@ def main() -> None:
     build_meta = {
         "blender": bpy.app.version_string,
         "blend": str(out_blend),
-        "layer_count": len(objects),
+        "layer_count": len(manifest["layers"]),
+        "derived_lid_controls": len(lid_atlases),
         "max_projection_error_px": max_err,
         "per_layer_projection_error_px": proj_err,
         "packed_images": sum(im.packed_file is not None for im in bpy.data.images),
@@ -732,7 +787,7 @@ def main() -> None:
     (qa_dir / "build.json").write_text(json.dumps(build_meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if not build_meta["pass"]:
         raise RuntimeError(f"Rest projection error too high: {max_err}px")
-    print("LIVE2D_RIG_OK", len(objects), f"max_err={max_err:.6f}px", out_blend, flush=True)
+    print("LIVE2D_RIG_OK", len(manifest["layers"]), f"max_err={max_err:.6f}px", out_blend, flush=True)
 
 
 if __name__ == "__main__":

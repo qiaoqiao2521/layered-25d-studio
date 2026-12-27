@@ -128,7 +128,7 @@ def solve_motions(
         head = _head_curve(mode, t, dur, beats)
         head *= float(spec.performance.get("head_gain",1.0))
         sols = {s.layer_id: _solve_strand(head, mode, s, sim_hz, fps,
-                spec.performance.get("wind_gain",2.35)) for s in spec.hair_strands}
+                spec.performance.get("wind_gain",3.3)) for s in spec.hair_strands}
 
         if mode == "idle":
             blink_t = [dur * 0.21, dur * 0.73]
@@ -155,7 +155,7 @@ def solve_motions(
                 mouth_open = float(z.get("mouth_open", 0.0)) if mouth not in ("closed", "smirk") else 0.0
                 bl = "serious" if (0.23 < v < 0.34 or 0.37 < v < 0.52) else ("raised" if 0.59 < v < 0.74 else "neutral")
                 br = "serious" if (0.25 < v < 0.33 or 0.39 < v < 0.51) else ("raised" if 0.61 < v < 0.65 else "neutral")
-                breath = 0.37 * (0.5 - 0.5 * math.cos(sec * math.pi * 0.57)) + 0.63 * float(z.get("breath", 0.0))
+                breath = 0.62 * (0.5 - 0.5 * math.cos(sec * math.pi * 0.57)) + 0.38 * float(z.get("breath", 0.0))
                 gaze = (4.2 * math.sin(sq + 0.09) * math.sin(math.pi * v) + 0.7 * math.sin(3 * sq), 1.45 * math.sin(sq * 2) * math.sin(math.pi * v))
                 orbit = math.radians(2.0) * math.sin(sq)
                 hcrop = vc["start_h"] - (vc["start_h"] - vc["end_h"]) * (3 * v * v - 2 * v ** 3)
